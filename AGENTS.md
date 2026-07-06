@@ -16,13 +16,13 @@ Generative_parametric_design_of_Gothic_window_trac.pdf  # Source paper
 python3 gothic_tracery.py
 ```
 
-Generates 4 SVG files in the repo root. No dependencies beyond stdlib.
+Generates 8 SVG files in the repo root (4 thin + 4 with thickness). No dependencies beyond stdlib.
 
 ## Architecture
 
 `gothic_tracery.py` has three layers:
 
-1. **Geometry primitives** (`Point`, `Arc`, `circle_intersection`, `pointed_arch`, `ellipse_line_intersection`, `multi_foil_rosette`) — pure math, no I/O
+1. **Geometry primitives** (`Point`, `Arc`, `circle_intersection`, `pointed_arch`, `offset_pointed_arch`, `ellipse_line_intersection`, `multi_foil_rosette`) — pure math, no I/O
 2. **SVG rendering** (`arc_svg`, `path_svg`, `render`) — converts geometry to SVG XML
 3. **Builder** (`build_window`, `main`) — wires geometry to rendering with parameter presets
 
@@ -42,6 +42,8 @@ SVG-native: **y increases downward**. Arch base at y=0. Arch tip at y<0 (higher 
 | `foil_type` | 'round' | 'round' or 'pointed' |
 | `pointedness` | 1.15 | Displacement ratio for pointed foils |
 | `orientation` | 'standing' | 'standing' or 'lying' |
+| `outer_border` | 0.0 | Border width between outer arch and interior (shrinks outer arch inward) |
+| `inner_border` | 0.0 | Border width between interior regions (shrinks sub-arches and rosette inward) |
 
 ## Arc sweep rules (critical — easy to get wrong)
 
@@ -58,6 +60,17 @@ phi = atan2(r_foil, tangent_len)
 a = center + tangent_len * (cos(theta-phi), sin(theta-phi))
 b = center + tangent_len * (cos(theta+phi), sin(theta+phi))
 ```
+
+## Offset curves (Section 2.4)
+
+When `outer_border > 0` or `inner_border > 0`, all regions are **shrunk inward** to create a contiguous border plane:
+- `offset_pointed_arch(pL, pR, excess, offset)` — computes offset arch keeping circle centers constant, changing radius by `-offset`. Positive offset = inward (smaller), negative = outward (larger).
+- `arch_hole_path(arch, sill_y)` — closed SVG path for a sub-arch hole (opening in the border plane).
+- The border plane is rendered as a **single SVG path** with `fill-rule="evenodd"`: the outer boundary (original outer arch + walls + sill) with holes for the offset sub-arches and offset rosette.
+- The rosette circle is also shrunk inward by `inner_border` (rendered as a circular hole).
+- Foils get proportional stroke width based on `inner_border`.
+
+When both borders are 0, falls back to original line-based rendering.
 
 ## Common mistakes
 
