@@ -68,7 +68,7 @@ def pointed_arch(pL: Point, pR: Point, excess: float) -> Tuple[Arc, Arc]:
     mR = Point(pR.x + d, pR.y)
     q1, q2 = circle_intersection(mL, r, mR, r)
     tip = q1 if q1.y < q2.y else q2  # lower y = higher on screen
-    return Arc(pL, mL, tip), Arc(tip, mR, pR)
+    return Arc(pL, mR, tip), Arc(tip, mL, pR)
 
 
 def ellipse_line_intersection(f1: Point, f2: Point, sum_dist: float,
@@ -296,7 +296,7 @@ def build_window(width=4.0, height=6.0, excess=1.0, sub_offset=0.5,
     Arch goes upward (negative y). Vertical segments go downward (positive y).
     """
     hw = width / 2
-    sw = hw * 0.35  # sub-arch half-width
+    sw = hw  # sub-arch half-width (each sub-window is half the main window width)
     sub_base = sub_offset  # sub-arch base is below the main arch base
 
     # Outer arch: base at y=0
@@ -342,22 +342,9 @@ def build_window(width=4.0, height=6.0, excess=1.0, sub_offset=0.5,
 
 def main():
     configs = [
-        # Simple: outer arch + 2 sub-windows, no rosette (Fig 5a style)
         ("gothic_window_simple.svg",
          dict(width=4.0, height=6.0, excess=1.0, sub_offset=0.0,
               n_foils=0)),
-        # With trefoil rosette (Fig 5b style - sub-arches lowered)
-        ("gothic_window_trefoil.svg",
-         dict(width=4.0, height=6.0, excess=1.0, sub_offset=0.5,
-              n_foils=3, foil_type='round')),
-        # Pointed arch with quatrefoil
-        ("gothic_window_quatrefoil.svg",
-         dict(width=4.0, height=6.0, excess=1.25, sub_offset=0.5,
-              n_foils=4, foil_type='round')),
-        # Four-centered with pointed foils
-        ("gothic_window_pointed_foils.svg",
-         dict(width=4.0, height=6.0, excess=0.75, sub_offset=0.3,
-              n_foils=6, foil_type='pointed', pointedness=1.15)),
     ]
 
     for fname, kw in configs:
