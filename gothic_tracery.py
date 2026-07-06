@@ -138,7 +138,7 @@ def multi_foil_rosette(center: Point, radius: float, n: int,
     """
     alpha = 2*math.pi/n
     r_foil = math.sin(alpha/2)/(1+math.sin(alpha/2))*radius
-    off = 0 if orientation == 'standing' else alpha/2
+    off = -math.pi/2 if orientation == 'standing' else -math.pi/2 + alpha/2
     arcs = []
     
     for i in range(n):
@@ -309,10 +309,12 @@ def build_window(width=4.0, height=6.0, excess=1.0, sub_offset=0.5,
     right_sub = pointed_arch(Point(0, sub_base), Point(sw, sub_base), excess)
 
     # Rosette center via ellipse intersection
+    # Use the arcs that face the center: outer arch right arc (center=mL)
+    # and right sub-arch left arc (center=mR) — symmetric around x=0
     _, ro = outer_arch
-    _, rs = right_sub
-    center = ellipse_line_intersection(ro.center, rs.center,
-                                        ro.radius() + rs.radius(), 0)
+    ls, _ = right_sub
+    center = ellipse_line_intersection(ro.center, ls.center,
+                                        ro.radius() + ls.radius(), 0)
     if center is None:
         center = Point(0, -width*0.3)
 
@@ -345,6 +347,15 @@ def main():
         ("gothic_window_simple.svg",
          dict(width=4.0, height=6.0, excess=1.0, sub_offset=0.0,
               n_foils=0)),
+        ("gothic_window_trefoil.svg",
+         dict(width=4.0, height=6.0, excess=1.0, sub_offset=0.0,
+              n_foils=3, foil_type='round', orientation='standing')),
+        ("gothic_window_quadrefoil.svg",
+         dict(width=4.0, height=6.0, excess=1.0, sub_offset=0.0,
+              n_foils=4, foil_type='round', orientation='standing')),
+        ("gothic_window_lying_quadrefoil.svg",
+         dict(width=4.0, height=6.0, excess=1.0, sub_offset=0.0,
+              n_foils=4, foil_type='round', orientation='lying')),
     ]
 
     for fname, kw in configs:

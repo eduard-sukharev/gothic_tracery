@@ -298,32 +298,38 @@ Point / Arc (dataclasses)
 **Pointed Arch** (`pointed_arch`):
 - Midpoint offset: `d = (excess - 1) * span`
 - `mL = (pL.x - d, pL.y)`, `mR = (pR.x + d, pR.y)`
-- Radius: `r = excess * span - offset`
+- Radius: `r = excess * span`
 - Circle intersection gives the arch tip
+- **Critical**: left arc uses `mR` as center, right arc uses `mL` as center. The start point `pL` lies on the circle centered at `mR` (distance = `span + d = r`), not on the circle centered at `mL`.
 
-**Rosette Center** (`rosette_center`):
-- Ellipse with foci at outer circle center (`mR`) and sub-arch circle center (`mLR`)
+**Rosette Center** (`ellipse_line_intersection`):
+- Ellipse with foci at outer arch right arc center (`mL`) and right sub-arch left arc center (`mR`)
+- These are the arcs that face the center of the window — symmetric around x=0
 - Constant sum: `rR + rLR`
 - Intersect with vertical symmetry axis
 - Pick the higher intersection point (lower y in SVG)
+- Vertical search line must extend ±1000 units beyond ellipse center
+- **Critical**: use `right_sub[0]` (left arc, center=mR) not `right_sub[1]` (right arc, center=mL). The right arc of the right sub-arch faces outward; the left arc faces the rosette.
 
 **Multi-Foil Rosettes** (`multi_foil_rosette`):
 - Round foils: `r_foil = sin(α/2) / (1 + sin(α/2)) * radius`
 - Pointed foils: displace midpoints by `pointedness` ratio (default 1.15)
-- Lying vs standing: rotation offset of `α/2`
+- Lying vs standing: standing offset = `-π/2` (first foil at top in SVG y-down coords), lying offset = `-π/2 + α/2`
 
 **SVG Rendering**:
-- All arcs rendered as CW (sweep=1) in SVG y-down coordinates
-- Large-arc flag computed from CW angular span
-- Coordinate shift: `s(p) = (p.x + margin, p.y + margin + height*0.1)`
+- Sweep direction computed dynamically from CW angular span (`cw_span`)
+- Structural arcs: short way (sweep=0 for CCW, sweep=1 for CW)
+- Foil arcs: long way (`long_way=True`, large-arc=1, sweep inverted)
+- ViewBox computed from actual bounding box: `min_x = -hw - margin`, `min_y = tip_y - margin`, covering arch tip (negative y) to sill (positive y)
+- No coordinate shifting — points are used as-is, viewBox handles padding
 
 ### Generated Examples
 | File | Excess | Sub-arches | Rosette | Description |
 |------|--------|------------|---------|-------------|
 | `gothic_window_simple.svg` | 1.0 | same base | none | Fig 5a style — two lancets, no couronnement decoration |
-| `gothic_window_trefoil.svg` | 1.0 | lowered 0.5 | 3 round foils | Fig 5b style — trefoil in couronnement |
-| `gothic_window_quatrefoil.svg` | 1.25 | lowered 0.5 | 4 round foils | Pointed arch with quatrefoil |
-| `gothic_window_pointed_foils.svg` | 0.75 | lowered 0.3 | 6 pointed foils | Four-centered arch with pointed foils |
+| `gothic_window_trefoil.svg` | 1.0 | same base | 3 round standing | Equilateral arch with trefoil rosette |
+| `gothic_window_quadrefoil.svg` | 1.0 | same base | 4 round standing | Equilateral arch with quadrefoil rosette |
+| `gothic_window_lying_quadrefoil.svg` | 1.0 | same base | 4 round lying | Quadrefoil rotated by 45° |
 
 ### Running
 ```bash
@@ -333,4 +339,4 @@ python3 gothic_tracery.py
 ## Code Size Reference
 - Complete GML code for all examples, styles, and library: **~27 KB**
 - Most complex window (3-level recursion): **< 2 seconds** on modern hardware
-- Python SVG implementation: **~400 lines**
+- Python SVG implementation: **~360 lines**
