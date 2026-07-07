@@ -1,0 +1,8 @@
+[project]
+name = "gothic-tracery"
+version = "0.2.0"
+description = "Procedural generation of Gothic window tracery"
+requires-python = ">=3.10"
+
+[project.scripts]
+gothic-tracery = "gothic_tracery.cli:main"

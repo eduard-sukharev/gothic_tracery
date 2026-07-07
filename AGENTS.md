@@ -2,33 +2,43 @@
 
 ## Project structure
 
-Single-file Python project. No tests, no CI, no package manager.
+Package-based Python project. No tests yet, no CI. Python 3.7.
 
 ```
-gothic_tracery.py              # Main generator (~384 lines)
-.wiki/gothic-window-tracery-algorithm.md  # Algorithm reference from the paper
-Generative_parametric_design_of_Gothic_window_trac.pdf  # Source paper
+gothic_tracery/
+  __init__.py           # Public re-exports
+  cli.py                # CLI entry point (8 configs)
+  geometry.py           # Math primitives: Point, Arc, pointed_arch, multi_foil_rosette
+  graph.py              # PlanarGraph engine + Curve/Ridge/Cycle dataclasses
+  renderers.py          # SVGRenderer (+ DXF/OpenSCAD stubs)
+  styles.py             # build_window() + GothicStyle.generate_ridges()
+gothic_tracery_old.py   # Removed in Phase 5
+.pyproject.toml         # Entry point: gothic-tracery
+.wiki/gothic-window-tracery-algorithm.md
+Generative_parametric_design_of_Gothic_window_trac.pdf
 ```
 
 ## How to run
 
 ```bash
-python3 gothic_tracery.py
+python3 -m gothic_tracery.cli
 ```
 
 Generates 8 SVG files in the repo root (4 thin + 4 with thickness). No dependencies beyond stdlib.
 
 ## Architecture
 
-`gothic_tracery.py` has three layers:
+Three layers:
 
-1. **Geometry primitives** (`Point`, `Arc`, `circle_intersection`, `pointed_arch`, `offset_pointed_arch`, `ellipse_line_intersection`, `multi_foil_rosette`) — pure math, no I/O
-2. **SVG rendering** (`arc_svg`, `path_svg`, `render`) — converts geometry to SVG XML
-3. **Builder** (`build_window`, `main`) — wires geometry to rendering with parameter presets
+1. **Geometry** (`geometry.py`) — pure math: `Point`, `Arc`, `circle_intersection`, `pointed_arch`, `offset_pointed_arch`, `ellipse_line_intersection`, `multi_foil_rosette`
+2. **Graph engine** (`graph.py`) — `Curve`, `Ridge`, `Cycle` dataclasses; `PlanarGraph` computes glass hole boundaries from window metadata
+3. **Rendering** (`renderers.py`) — `SVGRenderer` consumes cycles + metadata; DXF/OpenSCAD stubs
+
+Wired together in `cli.py` as `style → graph → renderer`.
 
 ## Coordinate system
 
-SVG-native: **y increases downward**. Arch base at y=0. Arch tip at y<0 (higher on screen). Vertical mullions and sill at y>0 (lower on screen).
+SVG-native: y increases downward. Arch base at y=0, tip at y<0 (higher on screen), sill at y>0.
 
 ## Key parameters (build_window)
 
@@ -42,42 +52,31 @@ SVG-native: **y increases downward**. Arch base at y=0. Arch tip at y<0 (higher 
 | `foil_type` | 'round' | 'round' or 'pointed' |
 | `pointedness` | 1.15 | Displacement ratio for pointed foils |
 | `orientation` | 'standing' | 'standing' or 'lying' |
-| `border_width` | 0.0 | Uniform border width. Interior elements (sub-arches, rosette) are inset from prototype positions; main arch is outset (expanded outward) |
+| `border_width` | 0.0 | Uniform border width |
 
 ## Arc sweep rules (critical — easy to get wrong)
 
-- **Structural arcs** (outer arch, sub-arches): always take the **short way** around. `arc_svg()` computes sweep dynamically from angular span.
-- **Foil arcs** (rosette cusps): always take the **long way** (outward bulge). Pass `long_way=True` to `arc_svg()`.
-- For equilateral arches (excess=1.0), circle centers coincide with base points (mL=pL, mR=pR). Left arc is CCW (sweep=0), right arc is CW (sweep=1).
+- **Structural arcs** (outer arch, sub-arches): short way around. `arc_svg()` computes sweep dynamically from angular span.
+- **Foil arcs** (rosette cusps): long way (outward bulge). `long_way=True`.
+- For equilateral arches (excess=1.0), circle centers coincide with base points. Left arc CCW (sweep=0), right arc CW (sweep=1).
 
 ## Rosette geometry
 
-Foil tangent points are on the **foil circle**, not the main circle. Compute via:
+Foil tangent points are on the **foil circle**, not the main circle:
 ```
-tangent_len = sqrt(d² - r_foil²)   # d = distance from rosette center to foil center
+tangent_len = sqrt(d² - r_foil²)
 phi = atan2(r_foil, tangent_len)
 a = center + tangent_len * (cos(theta-phi), sin(theta-phi))
 b = center + tangent_len * (cos(theta+phi), sin(theta+phi))
 ```
 
-## Offset curves (Section 2.4)
+## Border plane (thick mode)
 
-When `outer_border > 0` or `inner_border > 0`, all regions are **shrunk inward** to create a contiguous border plane:
-- `offset_pointed_arch(pL, pR, excess, offset)` — computes offset arch keeping circle centers constant, changing radius by `-offset`. Positive offset = inward (smaller), negative = outward (larger).
-- `arch_hole_path(arch, sill_y)` — closed SVG path for a sub-arch hole (opening in the border plane).
-- The border plane is rendered as a **single SVG path** with `fill-rule="evenodd"`: the outer boundary (original outer arch + walls + sill) with holes for the offset sub-arches and offset rosette.
-- The rosette circle is also shrunk inward by `inner_border` (rendered as a circular hole).
-- Foils get proportional stroke width based on `inner_border`.
-
-When both borders are 0, falls back to original line-based rendering.
+Single SVG path with `fill-rule="evenodd"`: outer boundary (outer_arch_outer + walls + sill) minus sub-arch holes minus rosette hole. Fillets emerge naturally as the stone between holes.
 
 ## Common mistakes
 
-- **Mismatched mullion positions**: sub-arch vertical segments must use the same `sw` (sub-arch half-width) as `build_window`. The `render` function reads `window['sub_width']` — keep in sync.
-- **Wrong arc direction**: structural arcs use short way (sweep computed from `cw_span`), foil arcs use long way (`long_way=True`). Mixing these produces inverted cusps or broken arches.
-- **Radius=0 for equilateral arches**: when mL=pL, `center.dist(start)` is 0. The `Arc.radius()` method falls back to `center.dist(end)` — do not remove this fallback.
-- **Ellipse intersection line segment too short**: the vertical line for rosette center search must extend well beyond the ellipse (±1000 units). Do not clamp t to [0,1].
-
-## Reference
-
-Algorithm details in `.wiki/gothic-window-tracery-algorithm.md` and the PDF paper.
+- **Mismatched mullion positions**: sub-arch vertical segments must use same `sub_width` as `build_window`. The renderer reads `window['sub_width']`.
+- **Wrong arc direction**: structural arcs use short way, foil arcs use long way.
+- **Radius=0 for equilateral arches**: `Arc.radius()` falls back to `center.dist(end)` — do not remove.
+- **Ellipse intersection line too short**: must extend ±1000 units, do not clamp t to [0,1].

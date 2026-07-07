@@ -95,6 +95,13 @@ A single `border_width` parameter controls all borders uniformly:
 - At corners: compute intersection of offset circles
 - Simple scaling insufficient for offset curves
 
+### Implementation (Python SVG)
+The current implementation uses a single `border_width` parameter:
+- **Interior elements** (sub-arches, rosette): inset inward via `offset_pointed_arch(pL, pR, excess, +bw)`
+- **Main arch**: outset outward via `offset_pointed_arch(pL, pR, excess, -bw)` (negative offset expands the arch)
+- **Mullions**: each prototype centerline becomes a bar of thickness `2 × border_width`
+- **Border plane**: single evenodd SVG path — outer boundary minus sub-arch and rosette holes
+
 ### Stable Offset (extrudestable)
 - Based on **straight line skeleton** (related to medial axis)
 - Handles self-intersections in sharp corners
@@ -284,16 +291,17 @@ Example: 3-level recursion in Fig. 20h
 
 ## SVG Implementation (Python)
 
-A Python SVG generator (`gothic_tracery.py`) implements the core 2D geometry from the paper:
+A Python SVG generator (`gothic_tracery.py`) implements the core 2D geometry from the paper, including thin-line and thick border plane modes.
 
 ### Files
-- `gothic_tracery.py` — Main generator (~400 lines)
-- `gothic_window_*.svg` — Generated SVG outputs
+- `gothic_tracery.py` — Main generator (~550 lines)
+- `gothic_window_*.svg` — Generated SVG outputs (8 files)
 
 ### Architecture
 ```
 Point / Arc (dataclasses)
   → circle_intersection() / pointed_arch()
+  → offset_pointed_arch()
   → ellipse_line_intersection() / rosette_center()
   → multi_foil_rosette()
   → build_window() / render_window_svg()
@@ -329,6 +337,16 @@ Point / Arc (dataclasses)
 - ViewBox computed from actual bounding box: `min_x = -hw - margin`, `min_y = tip_y - margin`, covering arch tip (negative y) to sill (positive y)
 - No coordinate shifting — points are used as-is, viewBox handles padding
 
+### Border Plane Rendering (Thick Mode)
+
+When `border_width > 0`, the window is rendered as a single SVG path with `fill-rule="evenodd"`:
+
+1. **Outer boundary**: The outer arch is *outset* outward by `border_width` (negative offset in `offset_pointed_arch`), combined with vertical walls from base points to sill, and a horizontal sill line.
+2. **Sub-arch holes**: Each sub-arch is *inset* inward by `border_width` (positive offset) and closed with vertical walls and sill to form a hole in the border plane.
+3. **Rosette hole**: The rosette circle is shrunk inward by `border_width` and rendered as a circular SVG path.
+4. **Fillets**: The stone regions between holes emerge naturally from the evenodd subtraction — no separate fillet geometry is needed.
+5. **Foil strokes**: Foil arcs are rendered as strokes with proportional width (`border_width * 0.5`).
+
 ### Generated Examples
 | File | Excess | Sub-arches | Rosette | Description |
 |------|--------|------------|---------|-------------|
@@ -336,6 +354,10 @@ Point / Arc (dataclasses)
 | `gothic_window_trefoil.svg` | 1.0 | same base | 3 round standing | Equilateral arch with trefoil rosette |
 | `gothic_window_quadrefoil.svg` | 1.0 | same base | 4 round standing | Equilateral arch with quadrefoil rosette |
 | `gothic_window_lying_quadrefoil.svg` | 1.0 | same base | 4 round lying | Quadrefoil rotated by 45° |
+| `gothic_window_thick_simple.svg` | 1.0 | same base | none | Thick version of simple |
+| `gothic_window_thick_trefoil.svg` | 1.0 | same base | 3 round standing | Thick version with trefoil |
+| `gothic_window_thick_quadrefoil.svg` | 1.0 | same base | 4 round standing | Thick version with quadrefoil |
+| `gothic_window_thick_lying_quadrefoil.svg` | 1.0 | same base | 4 round lying | Thick version lying quadrefoil |
 
 ### Running
 ```bash
@@ -345,4 +367,4 @@ python3 gothic_tracery.py
 ## Code Size Reference
 - Complete GML code for all examples, styles, and library: **~27 KB**
 - Most complex window (3-level recursion): **< 2 seconds** on modern hardware
-- Python SVG implementation: **~360 lines**
+- Python SVG implementation: **~550 lines**
