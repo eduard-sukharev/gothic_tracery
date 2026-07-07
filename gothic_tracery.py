@@ -254,8 +254,7 @@ def render(window, filename):
     hw = w / 2
     sill_y = h
     sub_base = window['sub_base']
-    ob = window['outer_border']
-    ib = window['inner_border']
+    bw = window['border_width']
 
     # Compute bounding box from actual geometry
     tip_y = window['outer_arch'][0].end.y
@@ -282,17 +281,17 @@ def render(window, filename):
     def line(x1, y1, x2, y2, **kw):
         path(f"M {x1:.4f} {y1:.4f} L {x2:.4f} {y2:.4f}", **kw)
 
-    if ob > 0 or ib > 0:
-        # ── Filled-region rendering with thickness ──
-        # Single contiguous border plane: outer boundary with holes.
-        # Holes = offset sub-arches + offset rosette.
+    if bw > 0:
+        # ── Filled-region rendering with uniform border width ──
+        # Single contiguous border plane: outset outer boundary with holes.
+        # Holes = inset sub-arches + inset rosette.
 
-        oa = window['outer_arch']
+        oa = window['outer_arch_outer']
         o_left, o_right = oa
         pL = o_left.start
         pR = o_right.end
 
-        # Outer boundary: original outer arch + walls + sill
+        # Outer boundary: outset outer arch + walls + sill
         outer = [f"M {pL.x:.4f} {pL.y:.4f}"]
         outer.append(arc_svg(o_left))
         outer.append(arc_svg(o_right))
@@ -300,17 +299,17 @@ def render(window, filename):
         outer.append(f"L {pL.x:.4f} {sill_y:.4f}")
         outer.append("Z")
 
-        # Inner holes: offset sub-arches
+        # Inner holes: inset sub-arches
         ls_inner = window['left_sub_inner']
         rs_inner = window['right_sub_inner']
         holes = [arch_hole_path(ls_inner, sill_y),
                  arch_hole_path(rs_inner, sill_y)]
 
-        # Inner hole: offset rosette circle
+        # Inner hole: inset rosette circle
         if window['rosette']:
             c = window['circle_center']
             r = window['circle_radius']
-            r_inner = max(0.01, r - ib)
+            r_inner = max(0.01, r - bw)
             holes.append(
                 f"M {c.x:.4f} {c.y-r_inner:.4f}"
                 f" A {r_inner:.4f} {r_inner:.4f} 0 1 0 {c.x:.4f} {c.y+r_inner:.4f}"
@@ -324,7 +323,7 @@ def render(window, filename):
         # Foils with proportional stroke
         for arc in window['rosette']:
             path(f"M {arc.start.x:.4f} {arc.start.y:.4f} {arc_svg(arc, long_way=True)}",
-                 fill='none', stroke='#666', sw=ib * 0.5 if ib > 0 else 0.015, cls='foil')
+                 fill='none', stroke='#666', sw=bw * 0.5, cls='foil')
 
         # ── Debug: original prototype construction lines (dash-dot) ──
         oa = window['outer_arch']
@@ -394,15 +393,16 @@ def render(window, filename):
 def build_window(width=4.0, height=6.0, excess=1.0, sub_offset=0.5,
                  n_foils=3, foil_type='round', pointedness=1.15,
                  orientation='standing',
-                 outer_border=0.0, inner_border=0.0):
+                 border_width=0.0):
     """
     Build a Gothic window.
     
     Coordinate system: y=0 at arch base (top of vertical segments).
     Arch goes upward (negative y). Vertical segments go downward (positive y).
     
-    outer_border: border width between outer arch and interior (shrinks outer arch inward).
-    inner_border: border width between interior regions (shrinks sub-arches and rosette inward).
+    border_width: uniform border width. Interior elements (sub-arches, rosette)
+                  are inset from their prototype positions by this amount.
+                  The main window/arch is outset (expanded outward) by this amount.
     """
     hw = width / 2
     sw = hw  # sub-arch half-width (each sub-window is half the main window width)
@@ -413,20 +413,20 @@ def build_window(width=4.0, height=6.0, excess=1.0, sub_offset=0.5,
     pR = Point(hw, 0)
     outer_arch = pointed_arch(pL, pR, excess)
 
-    # Offset outer arch (inner boundary of outer frame)
-    if outer_border > 0:
-        outer_arch_inner = offset_pointed_arch(pL, pR, excess, outer_border)
+    # Outset outer arch (expands outward to form the outer frame)
+    if border_width > 0:
+        outer_arch_outer = offset_pointed_arch(pL, pR, excess, -border_width)
     else:
-        outer_arch_inner = outer_arch
+        outer_arch_outer = outer_arch
 
-    # Sub-arches: base at y=sub_base
+    # Sub-arches: base at y=sub_base (prototype positions)
     left_sub = pointed_arch(Point(-sw, sub_base), Point(0, sub_base), excess)
     right_sub = pointed_arch(Point(0, sub_base), Point(sw, sub_base), excess)
 
-    # Offset sub-arches inward (inner boundary of sub-arch frames)
-    if inner_border > 0:
-        left_sub_inner = offset_pointed_arch(Point(-sw, sub_base), Point(0, sub_base), excess, inner_border)
-        right_sub_inner = offset_pointed_arch(Point(0, sub_base), Point(sw, sub_base), excess, inner_border)
+    # Inset sub-arches inward from prototype positions
+    if border_width > 0:
+        left_sub_inner = offset_pointed_arch(Point(-sw, sub_base), Point(0, sub_base), excess, border_width)
+        right_sub_inner = offset_pointed_arch(Point(0, sub_base), Point(sw, sub_base), excess, border_width)
     else:
         left_sub_inner = left_sub
         right_sub_inner = right_sub
@@ -457,7 +457,7 @@ def build_window(width=4.0, height=6.0, excess=1.0, sub_offset=0.5,
         'sub_base': sub_base,
         'sub_width': sw,
         'outer_arch': outer_arch,
-        'outer_arch_inner': outer_arch_inner,
+        'outer_arch_outer': outer_arch_outer,
         'left_sub': left_sub,
         'left_sub_inner': left_sub_inner,
         'right_sub': right_sub,
@@ -465,8 +465,7 @@ def build_window(width=4.0, height=6.0, excess=1.0, sub_offset=0.5,
         'circle_center': center,
         'circle_radius': r_circle,
         'rosette': rosette,
-        'outer_border': outer_border,
-        'inner_border': inner_border,
+        'border_width': border_width,
     }
 
 
@@ -484,22 +483,22 @@ def main():
         ("gothic_window_lying_quadrefoil.svg",
          dict(width=4.0, height=6.0, excess=1.0, sub_offset=0.0,
               n_foils=4, foil_type='round', orientation='lying')),
-        # With thickness (offset curves)
+        # With uniform border width
         ("gothic_window_thick_simple.svg",
          dict(width=4.0, height=6.0, excess=1.0, sub_offset=0.5,
-              n_foils=0, outer_border=0.15, inner_border=0.08)),
+              n_foils=0, border_width=0.12)),
         ("gothic_window_thick_trefoil.svg",
          dict(width=4.0, height=6.0, excess=1.0, sub_offset=0.5,
               n_foils=3, foil_type='round', orientation='standing',
-              outer_border=0.15, inner_border=0.08)),
+              border_width=0.12)),
         ("gothic_window_thick_quadrefoil.svg",
          dict(width=4.0, height=6.0, excess=1.0, sub_offset=0.5,
               n_foils=4, foil_type='round', orientation='standing',
-              outer_border=0.15, inner_border=0.08)),
+              border_width=0.12)),
         ("gothic_window_thick_lying_quadrefoil.svg",
          dict(width=4.0, height=6.0, excess=1.0, sub_offset=0.5,
               n_foils=4, foil_type='round', orientation='lying',
-              outer_border=0.15, inner_border=0.08)),
+              border_width=0.12)),
     ]
 
     for fname, kw in configs:

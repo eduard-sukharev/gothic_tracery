@@ -67,3 +67,4 @@ SVG files are written to the repo root directory. No other files are created or 
 - `.wiki/gothic-window-tracery-algorithm.md` — the paper's algorithm in detail
 - `.wiki/bug-fixes/pointed-arch-center-swap.md` — the most notable bug fix
 - `.wiki/bug-fixes/rosette-center-wrong-arc.md` — rosette used wrong sub-arch arc for ellipse foci
+- `.wiki/vermeulen-thesis-2021.md` — Vermeulen (2021) thesis: module-based PCG approach, 16 shape types, layered frame algorithm, sketch system

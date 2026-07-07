@@ -42,8 +42,7 @@ SVG-native: **y increases downward**. Arch base at y=0. Arch tip at y<0 (higher 
 | `foil_type` | 'round' | 'round' or 'pointed' |
 | `pointedness` | 1.15 | Displacement ratio for pointed foils |
 | `orientation` | 'standing' | 'standing' or 'lying' |
-| `outer_border` | 0.0 | Border width between outer arch and interior (shrinks outer arch inward) |
-| `inner_border` | 0.0 | Border width between interior regions (shrinks sub-arches and rosette inward) |
+| `border_width` | 0.0 | Uniform border width. Interior elements (sub-arches, rosette) are inset from prototype positions; main arch is outset (expanded outward) |
 
 ## Arc sweep rules (critical — easy to get wrong)
 

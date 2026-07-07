@@ -79,7 +79,13 @@ r = sin(α/2) / (1 + sin(α/2))  [in unit circle]
 
 ## Offset Curves
 
-### Two Offset Parameters
+### Uniform Border Width (current implementation)
+A single `border_width` parameter controls all borders uniformly:
+- **Interior elements** (sub-arches, rosette): inset inward from prototype positions
+- **Main arch**: outset outward (expanded) — the only element that grows outward
+- **Mullions**: each prototype centerline becomes a bar of width `2 × border_width`
+
+### Two Offset Parameters (original paper)
 1. **Interior offset**: between adjacent regions
 2. **Outer offset**: ensemble to outer pointed arch
 
