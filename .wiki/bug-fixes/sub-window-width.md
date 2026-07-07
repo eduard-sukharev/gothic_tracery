@@ -1,10 +1,10 @@
 ---
 title: "Sub-Window Width Fix"
 type: "bug-fix"
-status: "active"
+status: "stale"
 language: "default"
-source_paths: ["gothic_tracery.py"]
-updated_at: "2026-07-06"
+source_paths: ["gothic_tracery/styles.py"]
+updated_at: "2026-07-07"
 ---
 
 # Sub-Window Width Fix
@@ -32,3 +32,5 @@ sw = hw  # each sub-window is half the main window width
 ```
 
 With `width=4.0`, each sub-window now spans from `-2.0` to `0` and `0` to `2.0`, giving each a width of `2.0` (half of `4.0`).
+
+> **Status: STALE** — This fix was for the original 2-sub-window hardcoded layout. Replaced by `n_subwindows` parameter with edge-to-edge distribution (see [[sub-window-edge-distribution]]).

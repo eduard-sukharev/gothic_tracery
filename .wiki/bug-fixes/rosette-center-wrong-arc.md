@@ -3,7 +3,7 @@ title: "Rosette Center Used Wrong Sub-Arch Arc"
 type: "bug-fix"
 status: "active"
 language: "default"
-source_paths: ["gothic_tracery.py"]
+source_paths: ["gothic_tracery/styles.py", "gothic_tracery/geometry.py"]
 updated_at: "2026-07-06"
 ---
 
@@ -15,7 +15,7 @@ The rosette was too small (radius 0.667 instead of 1.0 for a 4-unit-wide equilat
 
 ## Root Cause
 
-In `build_window()` at `gothic_tracery.py:312-315`, the ellipse foci used the **right** arc of the right sub-arch (center at `(0,0)`, the arc that faces outward) instead of the **left** arc (center at `(2,0)`, the arc that faces inward toward the rosette):
+In `build_window()` (originally `gothic_tracery.py:312-315`, now in `gothic_tracery/styles.py`), the ellipse foci used the **right** arc of the right sub-arch (center at `(0,0)`, the arc that faces outward) instead of the **left** arc (center at `(2,0)`, the arc that faces inward toward the rosette):
 
 ```python
 # Before (broken):

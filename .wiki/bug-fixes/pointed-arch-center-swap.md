@@ -3,7 +3,7 @@ title: "Pointed Arch Center Swap"
 type: "bug-fix"
 status: "active"
 language: "default"
-source_paths: ["gothic_tracery.py"]
+source_paths: ["gothic_tracery/geometry.py", "gothic_tracery/shapes.py"]
 updated_at: "2026-07-06"
 ---
 
@@ -15,7 +15,7 @@ The outer arch of the generated window had a concave left section and a convex r
 
 ## Root Cause
 
-In `pointed_arch()` at `gothic_tracery.py:71`, the arc centers were assigned to the wrong arcs:
+In `pointed_arch()` (originally `gothic_tracery.py:71`, now in `gothic_tracery/shapes.py`), the arc centers were assigned to the wrong arcs:
 
 ```python
 # Before (broken):

@@ -3,7 +3,7 @@ title: "SVG ViewBox Cropping"
 type: "bug-fix"
 status: "active"
 language: "default"
-source_paths: ["gothic_tracery.py"]
+source_paths: ["gothic_tracery/renderers.py"]
 updated_at: "2026-07-06"
 ---
 

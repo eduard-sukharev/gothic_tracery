@@ -95,13 +95,6 @@ A single `border_width` parameter controls all borders uniformly:
 - At corners: compute intersection of offset circles
 - Simple scaling insufficient for offset curves
 
-### Implementation (Python SVG)
-The current implementation uses a single `border_width` parameter:
-- **Interior elements** (sub-arches, rosette): inset inward via `offset_pointed_arch(pL, pR, excess, +bw)`
-- **Main arch**: outset outward via `offset_pointed_arch(pL, pR, excess, -bw)` (negative offset expands the arch)
-- **Mullions**: each prototype centerline becomes a bar of thickness `2 × border_width`
-- **Border plane**: single evenodd SVG path — outer boundary minus sub-arch and rosette holes
-
 ### Stable Offset (extrudestable)
 - Based on **straight line skeleton** (related to medial axis)
 - Handles self-intersections in sharp corners
@@ -291,80 +284,70 @@ Example: 3-level recursion in Fig. 20h
 
 ## SVG Implementation (Python)
 
-A Python SVG generator (`gothic_tracery.py`) implements the core 2D geometry from the paper, including thin-line and thick border plane modes.
+A Python SVG generator implements the core 2D geometry from the paper, refactored into a modular package.
 
 ### Files
-- `gothic_tracery.py` — Main generator (~550 lines)
-- `gothic_window_*.svg` — Generated SVG outputs (8 files)
+- `gothic_tracery/` — Package (10 modules, ~1000 lines total)
+- `gothic_window_*.svg` — Generated SVG outputs (13 variants)
 
 ### Architecture
 ```
-Point / Arc (dataclasses)
-  → circle_intersection() / pointed_arch()
-  → offset_pointed_arch()
-  → ellipse_line_intersection() / rosette_center()
-  → multi_foil_rosette()
-  → build_window() / render_window_svg()
+styles.py (assembly)
+  → geometry.py / shapes.py (arch geometry)
+  → rosettes.py (foil generation)
+  → types.py (data model)
+  → graph.py (PlanarGraph hole engine)
+  → renderers.py (SVG output)
 ```
+
+See `.wiki/concepts/three-layer-architecture.md` for the full breakdown.
 
 ### Key Implementation Details
 
-**Pointed Arch** (`pointed_arch`):
+Geometry primitives in `gothic_tracery/geometry.py`:
+
+**Pointed Arch** — now via `PointedArch` in `gothic_tracery/shapes.py`:
 - Midpoint offset: `d = (excess - 1) * span`
-- `mL = (pL.x - d, pL.y)`, `mR = (pR.x + d, pR.y)`
-- Radius: `r = excess * span`
-- Circle intersection gives the arch tip
-- **Critical**: left arc uses `mR` as center, right arc uses `mL` as center. The start point `pL` lies on the circle centered at `mR` (distance = `span + d = r`), not on the circle centered at `mL`.
+- Left arc uses `mR` as center, right arc uses `mL` as center
+- Returns `List[Arc]` (not tuple) to support compound shapes like OgeeArch (4 arcs)
 
 **Rosette Center** (`ellipse_line_intersection`):
-- Ellipse with foci at outer arch right arc center (`mL`) and right sub-arch left arc center (`mR`)
-- These are the arcs that face the center of the window — symmetric around x=0
+- Ellipse foci at outer arch right arc center and rightmost sub-arch left arc center
+- These are the arcs that face the center of the window
 - Constant sum: `rR + rLR`
-- Intersect with vertical symmetry axis
-- Pick the higher intersection point (lower y in SVG)
-- Vertical search line must extend ±1000 units beyond ellipse center
-- **Critical**: use `right_sub[0]` (left arc, center=mR) not `right_sub[1]` (right arc, center=mL). The right arc of the right sub-arch faces outward; the left arc faces the rosette.
+- Intersect vertical symmetry axis, pick higher (lower y) point
+- Vertical line must extend ±1000 units beyond ellipse center
 
-**Multi-Foil Rosettes** (`multi_foil_rosette`):
+**Multi-Foil Rosettes** — via `MultiFoilRosette` in `gothic_tracery/rosettes.py`:
 - Round foils: `r_foil = sin(α/2) / (1 + sin(α/2)) * radius`
-- Pointed foils: displace midpoints by `pointedness` ratio (default 1.15)
-- Lying vs standing: standing offset = `-π/2` (first foil at top in SVG y-down coords), lying offset = `-π/2 + α/2`
+- Pointed foils: displace midpoints by `pointedness` ratio
+- Lying vs standing: different rotation offsets
 
-**SVG Rendering**:
-- Sweep direction computed dynamically from CW angular span (`cw_span`)
-- Structural arcs: short way (sweep=0 for CCW, sweep=1 for CW)
-- Foil arcs: long way (`long_way=True`, large-arc=1, sweep inverted)
-- ViewBox computed from actual bounding box: `min_x = -hw - margin`, `min_y = tip_y - margin`, covering arch tip (negative y) to sill (positive y)
-- No coordinate shifting — points are used as-is, viewBox handles padding
-
-### Border Plane Rendering (Thick Mode)
-
-When `border_width > 0`, the window is rendered as a single SVG path with `fill-rule="evenodd"`:
-
-1. **Outer boundary**: The outer arch is *outset* outward by `border_width` (negative offset in `offset_pointed_arch`), combined with vertical walls from base points to sill, and a horizontal sill line.
-2. **Sub-arch holes**: Each sub-arch is *inset* inward by `border_width` (positive offset) and closed with vertical walls and sill to form a hole in the border plane.
-3. **Rosette hole**: The rosette circle is shrunk inward by `border_width` and rendered as a circular SVG path.
-4. **Fillets**: The stone regions between holes emerge naturally from the evenodd subtraction — no separate fillet geometry is needed.
-5. **Foil strokes**: Foil arcs are rendered as strokes with proportional width (`border_width * 0.5`).
+**SVG Rendering** — `SVGRenderer` in `gothic_tracery/renderers.py`:
+- Thin mode (bw=0): stroke-only output
+- Thick mode (bw>0): single `<path>` with `fill-rule="evenodd"` — outer boundary minus glass holes
+- Sweep direction computed dynamically from CW angular span
+- ViewBox from actual bounding box: `min_x = -hw - margin`, `min_y = tip_y - margin`
 
 ### Generated Examples
-| File | Excess | Sub-arches | Rosette | Description |
-|------|--------|------------|---------|-------------|
-| `gothic_window_simple.svg` | 1.0 | same base | none | Fig 5a style — two lancets, no couronnement decoration |
-| `gothic_window_trefoil.svg` | 1.0 | same base | 3 round standing | Equilateral arch with trefoil rosette |
-| `gothic_window_quadrefoil.svg` | 1.0 | same base | 4 round standing | Equilateral arch with quadrefoil rosette |
-| `gothic_window_lying_quadrefoil.svg` | 1.0 | same base | 4 round lying | Quadrefoil rotated by 45° |
-| `gothic_window_thick_simple.svg` | 1.0 | same base | none | Thick version of simple |
-| `gothic_window_thick_trefoil.svg` | 1.0 | same base | 3 round standing | Thick version with trefoil |
-| `gothic_window_thick_quadrefoil.svg` | 1.0 | same base | 4 round standing | Thick version with quadrefoil |
-| `gothic_window_thick_lying_quadrefoil.svg` | 1.0 | same base | 4 round lying | Thick version lying quadrefoil |
+| File | Sub-windows | Arch | Rosette | Feature |
+|------|-------------|------|---------|---------|
+| `gothic_window_simple.svg` | 2 | Pointed | none | Fig 5a style |
+| `gothic_window_trefoil.svg` | 2 | Pointed | 3 round standing | Classic trefoil |
+| `gothic_window_quadrefoil.svg` | 2 | Pointed | 4 round standing | Quadrefoil |
+| `gothic_window_lying_quadrefoil.svg` | 2 | Pointed | 4 round lying | Rotated quadrefoil |
+| `gothic_window_thick_*.svg` | 2 | Pointed | varies | With border_width=0.12 |
+| `gothic_window_ogee_trefoil.svg` | 2 | Ogee | 3 round | Ogee arch variant |
+| `gothic_window_triple_lancet.svg` | 3 | Pointed | none | 3 sub-windows |
+| `gothic_window_quad_lancet.svg` | 4 | Pointed | none | 4 sub-windows |
+| `gothic_window_thick_triple_trefoil.svg` | 3 | Pointed | 3 per sub-window | Per-sub-window rosettes |
 
 ### Running
 ```bash
-python3 gothic_tracery.py
+python3 -m gothic_tracery.cli
 ```
 
 ## Code Size Reference
 - Complete GML code for all examples, styles, and library: **~27 KB**
 - Most complex window (3-level recursion): **< 2 seconds** on modern hardware
-- Python SVG implementation: **~550 lines**
+- Python SVG implementation: **~1000 lines** across 10 modules
