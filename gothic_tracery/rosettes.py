@@ -8,17 +8,7 @@ from typing import List
 
 from .geometry import Point, Arc, ellipse_line_intersection, multi_foil_rosette
 from .graph import Curve
-
-
-@dataclass
-class RosetteInstance:
-    """A single rosette placed in the window — carries decorative foil
-    arcs and the hole boundary for the border-plane evenodd path."""
-    center: Point
-    radius: float
-    arcs: List[Arc]
-    hole_curves: List[Curve]
-    tag: str
+from .types import RosetteInstance
 
 
 # ── RosetteGenerator protocol ──────────────────────────────────────────────
@@ -75,7 +65,7 @@ class CentralRosetteLayout(RosetteLayout):
         if not sub_windows:
             return []
         ro = outer_arch[-1] if len(outer_arch) > 1 else outer_arch[0]
-        ls = sub_windows[-1].outer[0]
+        ls = sub_windows[-1].arch[0]
         center = ellipse_line_intersection(ro.center, ls.center,
                                             ro.radius() + ls.radius(), 0)
         if center is None:
@@ -118,7 +108,7 @@ class PerSubWindowLayout(RosetteLayout):
 
             cx = (sw.x_left + sw.x_right) / 2.0
             # Rosette centre above the sub-window's arch tip
-            sub_tip_y = sw.outer[len(sw.outer) // 2].start.y
+            sub_tip_y = sw.arch[len(sw.arch) // 2].start.y
             cy = sub_tip_y * 0.5
             sw_width = sw.x_right - sw.x_left
             radius = sw_width * 0.35

@@ -21,6 +21,7 @@ class Arc:
     start: Point
     center: Point
     end: Point
+    long_way: bool = True
     def radius(self) -> float:
         r = self.center.dist(self.start)
         if r < 1e-10:
@@ -118,6 +119,144 @@ def ellipse_line_intersection(f1: Point, f2: Point, sum_dist: float,
         if best is None or wy < best.y:  # pick highest (lowest y in SVG)
             best = Point(wx, wy)
     return best
+
+
+def _arc_point(arc: Arc, t: float) -> Point:
+    """Point on an arch arc at parameter t ∈ [0, 1] (0=start, 1=end)."""
+    r = arc.radius()
+    a1 = math.atan2(arc.start.y - arc.center.y, arc.start.x - arc.center.x)
+    a2 = math.atan2(arc.end.y - arc.center.y, arc.end.x - arc.center.x)
+    cw = (a2 - a1) % (2 * math.pi)
+    if cw > math.pi:
+        a2 = a1 - (2 * math.pi - cw)
+    a = a1 + t * ((a2 - a1) % (2 * math.pi))
+    return Point(arc.center.x + r * math.cos(a),
+                 arc.center.y + r * math.sin(a))
+
+
+def generate_pane_cusps(arch_arcs: List[Arc], left_x: float, right_x: float,
+                        n_cusps: int = 3) -> List[List[Arc]]:
+    """
+    Generate cusp cutouts under a pointed arch for a window pane.
+
+    Each cusp is a single circular arc that protrudes from the arch into the
+    glass below.  Returns an empty list when n_cusps == 0.
+
+    Three cusps (trefoil): three equal circles of radius r, each tangent to
+    the respective arch arc.  Top circle is centered on the pane centerline
+    and tangent to both arch arcs.  Side circles are tangent to their arch
+    arc and to the top circle.  All circles have the same radius.
+    """
+    if n_cusps == 0 or len(arch_arcs) < 2:
+        return []
+
+    left_arc = arch_arcs[0]
+    right_arc = arch_arcs[-1]
+    mR = left_arc.center
+    mL = right_arc.center
+    r_arch = left_arc.radius()
+    span = abs(right_x - left_x)
+    hw = span / 2.0
+    cx = (left_x + right_x) / 2.0
+
+    # -- internal-tangency: point on the arch circle along line ca→fc --
+    def _tangent(ca: Point, fc: Point) -> Point:
+        d = ca.dist(fc)
+        if d < 1e-12:
+            return Point(ca.x + r_arch, ca.y)
+        return Point(ca.x + r_arch * (fc.x - ca.x) / d,
+                     ca.y + r_arch * (fc.y - ca.y) / d)
+
+    if n_cusps == 1:
+        r_foil = span * 0.12
+        if r_arch <= r_foil:
+            return []
+        A = r_arch - r_foil
+        dx = cx - mR.x
+        dy_sq = A * A - dx * dx
+        if dy_sq <= 0:
+            return []
+        cy = mR.y - math.sqrt(dy_sq)
+        fc = Point(cx, cy)
+        left_t = _tangent(mR, fc)
+        right_t = _tangent(mL, fc)
+        return [[Arc(left_t, fc, right_t)]]
+
+    if n_cusps < 3:
+        return []
+
+    # ── Three-cusp trefoil: three equal circles, all tangent to arch arcs ─
+    margin = 1e-10
+
+    def _clamp(v, lo, hi):
+        return max(lo, min(hi, v))
+
+    # Choose cusp radius as a fraction of half-width.
+    cusp_r = hw * 0.4
+
+    # Distance from arch-arc center (mR/mL) to any cusp circle center.
+    d = r_arch - cusp_r
+
+    # Guard: d must be >= hw (so sqrt(d² - hw²) is real) and <= r_arch.
+    if d < hw + margin:
+        d = hw + margin
+        cusp_r = r_arch - d
+    if d > r_arch:
+        d = r_arch
+        cusp_r = 0
+
+    # 1. Top circle center — on centerline, distance d from mR.
+    ct_y = -math.sqrt(max(margin, d * d - hw * hw))
+    Ct = Point(cx, ct_y)
+
+    # 2. Left circle center — intersection of (mR, d) and (Ct, 2*cusp_r).
+    i1, i2 = circle_intersection(mR, d, Ct, 2.0 * cusp_r)
+    # Pick the intersection with x < cx (left side).
+    if i1.x < cx:
+        Cl = i1
+    else:
+        Cl = i2
+
+    # 3. Right circle center — mirror of Cl about centerline.
+    Cr = Point(2.0 * cx - Cl.x, Cl.y)
+
+    # ── Tangent / contact points ──────────────────────────────────────────
+    def _arch_tangent(cusp_center: Point, arch_center: Point) -> Point:
+        v = Point(cusp_center.x - arch_center.x, cusp_center.y - arch_center.y)
+        nd = math.hypot(v.x, v.y)
+        return Point(cusp_center.x + cusp_r * v.x / nd,
+                     cusp_center.y + cusp_r * v.y / nd)
+
+    def _circle_tangent(c1: Point, c2: Point) -> Point:
+        v = Point(c2.x - c1.x, c2.y - c1.y)
+        nd = math.hypot(v.x, v.y)
+        return Point(c1.x + cusp_r * v.x / nd,
+                     c1.y + cusp_r * v.y / nd)
+
+    # -- tangent-to-arch points --
+    L_arch = _arch_tangent(Cl, mR)   # left circle ↔ left arch
+    R_arch = _arch_tangent(Cr, mL)   # right circle ↔ right arch
+    T_tl = _arch_tangent(Ct, mR)     # top circle ↔ left arch
+    T_tr = _arch_tangent(Ct, mL)     # top circle ↔ right arch
+
+    # -- circle-circle contact points --
+    T_LC = _circle_tangent(Ct, Cl)   # top circle ↔ left circle
+    T_RC = _circle_tangent(Ct, Cr)   # top circle ↔ right circle
+
+    # Arch base points
+    pL = left_arc.start
+    pR = right_arc.end
+
+    # ── Build the 5 arcs on cusp circles ──────────────────────────────────
+    # The arch sub-segments (mL→L_arch, R_arch→mR) are already drawn by the
+    # renderer's existing arch path; we only return the 5 circle arcs.
+    return [
+        [Arc(L_arch, Cl, T_LC, long_way=False)],   # left circle
+        [Arc(T_LC, Ct, T_tl, long_way=False)],      # top circle
+        [Arc(T_tl, Ct, T_tr, long_way=False)],       # top circle
+        [Arc(T_tr, Ct, T_RC, long_way=False)],       # top circle
+        [Arc(T_RC, Cr, R_arch, long_way=False)],     # right circle
+    ]
 
 
 def multi_foil_rosette(center: Point, radius: float, n: int,

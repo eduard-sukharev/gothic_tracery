@@ -6,7 +6,7 @@ CLI entry point for Gothic Window Tracery generation.
 from .styles import GothicStyle
 from .renderers import SVGRenderer
 from .graph import PlanarGraph
-from .shapes import PointedArch, OgeeArch, ArchShape
+from .shapes import PointedArch, ArchShape
 from .rosettes import MultiFoilRosette, CentralRosetteLayout, PerSubWindowLayout
 
 
@@ -40,13 +40,6 @@ def main():
          dict(width=4.0, height=6.0, excess=1.0, sub_offset=0.5,
               n_foils=4, foil_type='round', orientation='lying',
               border_width=0.12)),
-        # Ogee arch examples
-        ("gothic_window_ogee_trefoil.svg",
-         dict(width=4.0, height=6.0, excess=1.2, sub_offset=0.0,
-              n_foils=3, arch_shape=OgeeArch())),
-        ("gothic_window_thick_ogee_trefoil.svg",
-         dict(width=4.0, height=6.0, excess=1.2, sub_offset=0.5,
-              n_foils=3, border_width=0.12, arch_shape=OgeeArch())),
         # Variable sub-window examples
         ("gothic_window_triple_lancet.svg",
          dict(width=4.0, height=6.0, excess=1.0, sub_offset=0.0,
@@ -54,13 +47,19 @@ def main():
         ("gothic_window_quad_lancet.svg",
          dict(width=4.0, height=6.0, excess=1.0, sub_offset=0.0,
               n_subwindows=4, n_foils=0)),
-        # Multi-rosette: per-sub-window trefoils with larger center hexafoil
         # Multi-rosette: per-sub-window trefoils
         ("gothic_window_thick_triple_trefoil.svg",
          dict(width=4.0, height=6.0, excess=1.0, sub_offset=0.5,
               n_subwindows=3, border_width=0.12,
               rosette_generator=MultiFoilRosette(3, 'round', 1.15, 'standing'),
               rosette_layout=PerSubWindowLayout())),
+        # Single pane with trefoil cusps (n_subwindows = 0)
+        ("gothic_window_pane_trefoil.svg",
+         dict(width=1.8, height=4.0, excess=1.0, sub_offset=0.0,
+              n_subwindows=0, n_foils=0, n_cusps=3)),
+        ("gothic_window_pane_thick_trefoil.svg",
+         dict(width=1.8, height=4.0, excess=1.0, sub_offset=0.0,
+              n_subwindows=0, n_foils=0, n_cusps=3, border_width=0.10)),
     ]
 
     style = GothicStyle()

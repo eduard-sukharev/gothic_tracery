@@ -5,10 +5,10 @@ for the evenodd border-plane rendering.
 
 import math
 from dataclasses import dataclass
-from typing import Optional, List
+from typing import Optional, List, Union
 
 from .geometry import Point, Arc
-from .types import WindowGeometry
+from .types import WindowGeometry, ComposedWindow, WindowPane
 
 
 @dataclass
@@ -93,7 +93,7 @@ class Cycle:
     """A closed ring of curve segments forming a face boundary.
     Oriented CW (negative area) for holes."""
     edges: List[Curve]
-    tag: str          # 'glass_boundary'
+    tag: str          # 'glass_boundary', 'stone_backfill'
     area: float       # Signed area (negative = CW = hole)
 
 
@@ -129,12 +129,6 @@ class PlanarGraph:
         self.ridges.append(Ridge(curve, left_offset, right_offset, tag))
 
     def solve(self, metadata: dict, params: dict) -> List[Cycle]:
-        """
-        Compute all glass holes for the Gothic window.
-        
-        Returns list of Cycle objects, each tagged 'glass_boundary'.
-        Cycles include: sub-window holes, rosette hole, fillet holes.
-        """
         bw = params.get('border_width', 0)
         if bw <= 0:
             return []
@@ -144,30 +138,39 @@ class PlanarGraph:
             return []
 
         cycles: List[Cycle] = []
-
-        # Add known glass holes (sub-windows, rosette) computed from metadata
-        cycles.extend(self._known_glass_holes(win, bw))
-
+        self._collect_holes(win.root, win, bw, cycles)
         return cycles
 
-    def _known_glass_holes(self, win: WindowGeometry, bw: float) -> List[Cycle]:
-        """Build cycle for sub-window and rosette glass holes from window metadata."""
-        cycles = []
-        sill_y = win.height
+    def _collect_holes(self, node: Union[ComposedWindow, WindowPane],
+                       win: WindowGeometry, bw: float,
+                       cycles: List[Cycle]) -> None:
+        if isinstance(node, ComposedWindow):
+            self._collect_composed_holes(node, win, bw, cycles)
+        elif isinstance(node, WindowPane):
+            self._collect_pane_holes(node, bw, cycles)
 
-        for sw in win.sub_windows:
-            arcs = sw.inner
-            pL = arcs[0].start
-            pR = arcs[-1].end
-            curves = [Curve.from_arc(a) for a in arcs]
-            curves.append(Curve.from_line(pR, Point(pR.x, sill_y)))
-            curves.append(Curve.from_line(Point(pR.x, sill_y), Point(pL.x, sill_y)))
-            area = _signed_area(curves)
-            cycles.append(Cycle(curves, 'glass_hole', area))
-
-        # Rosette holes — one per instance
-        for inst in win.rosette_instances:
+    def _collect_composed_holes(self, node: ComposedWindow,
+                                 win: WindowGeometry, bw: float,
+                                 cycles: List[Cycle]) -> None:
+        # Rosette holes
+        for inst in node.rosette_instances:
             area = abs(_signed_area(inst.hole_curves))
             cycles.append(Cycle(inst.hole_curves, 'glass_hole', -area))
 
-        return cycles
+        # Recurse into children
+        for child in node.children:
+            self._collect_holes(child, win, bw, cycles)
+
+    def _collect_pane_holes(self, pane: WindowPane, bw: float,
+                             cycles: List[Cycle]) -> None:
+        """Build glass hole for a WindowPane (cusps are decorative strokes only)."""
+        arcs = pane.arch_outer
+        pL = arcs[0].start
+        pR = arcs[-1].end
+        sill_y = pane.sill_y
+
+        curves = [Curve.from_arc(a) for a in arcs]
+        curves.append(Curve.from_line(pR, Point(pR.x, sill_y)))
+        curves.append(Curve.from_line(Point(pR.x, sill_y), Point(pL.x, sill_y)))
+        area = _signed_area(curves)
+        cycles.append(Cycle(curves, 'glass_hole', area))

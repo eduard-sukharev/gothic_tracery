@@ -6,10 +6,11 @@ Each renderer is a class with a .render(cycles, metadata, params, output_path) m
 
 import math
 import xml.etree.ElementTree as ET
-from typing import List, Optional
+from typing import List, Union
 
 from .geometry import Point, Arc
 from .graph import Cycle
+from .types import WindowGeometry, ComposedWindow, WindowPane
 
 
 # ─── SVG helpers ──────────────────────────────────────────────────────────
@@ -107,49 +108,64 @@ class SVGRenderer:
     def _line(self, root, x1, y1, x2, y2, **kw):
         self._path(root, f"M {x1:.4f} {y1:.4f} L {x2:.4f} {y2:.4f}", **kw)
 
+    # ── Thin mode — walk the tree to draw strokes ────────────────────────
+
     def _render_thin(self, win, output_path):
-        """Thin (stroke-only) mode — no border plane."""
         root, hw, sill_y = self._make_root(win)
-        sub_base = win.sub_base
         p = self._path
         l = self._line
 
-        p(root, path_svg(win.outer_arch), 'black', sw=0.025, cls='outer-arch')
+        self._draw_node_thin(root, win.root, win)
 
-        for sw in win.sub_windows:
-            p(root, path_svg(sw.outer), '#444', sw=0.02, cls='sub-arch')
-
-        arch_y = 0
-        l(root, -hw, arch_y, -hw, sill_y, stroke='black', sw=0.025)
-        l(root, hw, arch_y, hw, sill_y, stroke='black', sw=0.025)
-        for sw in win.sub_windows[:-1]:
-            l(root, sw.x_right, sub_base, sw.x_right, sill_y, stroke='#444', sw=0.02)
+        # Outer walls and sill at root level
+        l(root, -hw, 0, -hw, sill_y, stroke='black', sw=0.025)
+        l(root, hw, 0, hw, sill_y, stroke='black', sw=0.025)
         l(root, -hw, sill_y, hw, sill_y, stroke='black', sw=0.025)
-
-        if win.rosette:
-            c = win.circle_center
-            r = win.circle_radius
-            p(root,
-              f"M {c.x:.4f} {c.y - r:.4f} A {r:.4f} {r:.4f} 0 1 1 {c.x:.4f} {c.y + r:.4f}"
-              f" A {r:.4f} {r:.4f} 0 1 1 {c.x:.4f} {c.y - r:.4f}",
-              '#666', sw=0.02, cls='rosette-circle')
-
-        for arc in win.rosette:
-            p(root, f"M {arc.start.x:.4f} {arc.start.y:.4f} {arc_svg(arc, long_way=True)}",
-              '#666', sw=0.015, cls='foil')
 
         ET.ElementTree(root).write(output_path, encoding='utf-8', xml_declaration=True)
         print(f"  -> {output_path}")
 
+    def _draw_node_thin(self, root, node, win):
+        p = self._path
+        l = self._line
+
+        if isinstance(node, ComposedWindow):
+            # Draw outer arch
+            p(root, path_svg(node.outer_arch), 'black', sw=0.025, cls='outer-arch')
+
+            # Draw rosette
+            for arc_data in win.rosette:
+                p(root, f"M {arc_data.start.x:.4f} {arc_data.start.y:.4f} {arc_svg(arc_data, long_way=True)}",
+                  '#666', sw=0.015, cls='foil')
+
+            # Recurse into children
+            for child in node.children:
+                self._draw_node_thin(root, child, win)
+
+                # Mullions between siblings
+                if isinstance(child, WindowPane) and child != node.children[-1]:
+                    l(root, child.x_right, child.arch[-1].end.y,
+                      child.x_right, child.sill_y, stroke='#444', sw=0.02)
+
+        elif isinstance(node, WindowPane):
+            # Draw arch
+            p(root, path_svg(node.arch), '#444', sw=0.02, cls='sub-arch')
+
+            # Draw cusps
+            for cusp_arcs in node.cutouts:
+                for a in cusp_arcs:
+                    p(root, f"M {a.start.x:.4f} {a.start.y:.4f} {arc_svg(a, a.long_way)}",
+                      '#555', sw=0.015, cls='cusp')
+
+    # ── Thick mode — evenodd path from cycles ────────────────────────────
+
     def _render_thick(self, cycles, win, params, output_path):
-        """Thick mode with border plane from cycles."""
         root, hw, sill_y = self._make_root(win)
-        sub_base = win.sub_base
         bw = params.get('border_width', 0)
         p = self._path
         l = self._line
 
-        # ── Outer boundary ──
+        # Outer boundary
         oa = win.outer_arch_outer
         pL = oa[0].start
         pR = oa[-1].end
@@ -160,63 +176,91 @@ class SVGRenderer:
         outer.append(f"L {pL.x:.4f} {sill_y:.4f}")
         outer.append("Z")
 
-        # ── Glass holes from PlanarGraph cycles ──
+        # Glass holes from PlanarGraph cycles
         holes = []
         if cycles:
             for cycle in cycles:
                 if cycle.tag == 'glass_hole':
                     holes.append(_cycle_to_svg(cycle))
         else:
-            # Fallback: compute holes from window geometry directly
-            for sw in win.sub_windows:
-                arcs = sw.inner
-                _pL = arcs[0].start
-                _pR = arcs[-1].end
-                path_parts = [f"M {_pL.x:.4f} {_pL.y:.4f}"]
-                for arc in arcs:
-                    path_parts.append(arc_svg(arc))
-                path_parts.append(f"L {_pR.x:.4f} {sill_y:.4f}")
-                path_parts.append(f"L {_pL.x:.4f} {sill_y:.4f}")
-                path_parts.append("Z")
-                holes.append(" ".join(path_parts))
-            if win.rosette:
-                c = win.circle_center
-                r = win.circle_radius
-                r_inner = max(0.01, r - bw)
-                holes.append(
-                    f"M {c.x:.4f} {c.y - r_inner:.4f}"
-                    f" A {r_inner:.4f} {r_inner:.4f} 0 1 0 {c.x:.4f} {c.y + r_inner:.4f}"
-                    f" A {r_inner:.4f} {r_inner:.4f} 0 1 0 {c.x:.4f} {c.y - r_inner:.4f} Z"
-                )
+            self._collect_holes_svg(win.root, win, holes)
 
         border_d = " ".join(outer + holes)
         p(root, border_d, fill='#ddd', stroke='black', sw=0.01,
           cls='border-plane', fill_rule='evenodd')
 
-        # ── Foil strokes ──
+        # Cusp strokes on top of the border plane
+        self._draw_cusp_strokes(root, win, bw)
+
+        # Foil strokes
         for arc_data in win.rosette:
             p(root, f"M {arc_data.start.x:.4f} {arc_data.start.y:.4f} {arc_svg(arc_data, long_way=True)}",
               fill='none', stroke='#666', sw=bw * 0.5, cls='foil')
 
-        # ── Debug ridge lines ──
-        p(root, path_svg(win.outer_arch), '#888', sw=0.008, cls='debug-outer-arch', dash='4,3')
-        for sw in win.sub_windows:
-            p(root, path_svg(sw.outer), '#888', sw=0.008, cls='debug-sub-arch', dash='4,3')
-        l(root, -hw, 0, -hw, sill_y, stroke='#888', sw=0.008, dash='4,3')
-        l(root, hw, 0, hw, sill_y, stroke='#888', sw=0.008, dash='4,3')
-        for sw in win.sub_windows[:-1]:
-            l(root, sw.x_right, sub_base, sw.x_right, sill_y, stroke='#888', sw=0.008, dash='4,3')
-        l(root, -hw, sill_y, hw, sill_y, stroke='#888', sw=0.008, dash='4,3')
-        if win.rosette:
-            c = win.circle_center
-            r = win.circle_radius
-            p(root,
-              f"M {c.x:.4f} {c.y - r:.4f} A {r:.4f} {r:.4f} 0 1 1 {c.x:.4f} {c.y + r:.4f}"
-              f" A {r:.4f} {r:.4f} 0 1 1 {c.x:.4f} {c.y - r:.4f}",
-              '#888', sw=0.008, cls='debug-rosette', dash='4,3')
+        # Debug ridge lines
+        self._draw_debug_ridges(root, win, bw)
 
         ET.ElementTree(root).write(output_path, encoding='utf-8', xml_declaration=True)
         print(f"  -> {output_path}")
+
+    def _collect_holes_svg(self, node, win, holes):
+        if isinstance(node, ComposedWindow):
+            for child in node.children:
+                self._collect_holes_svg(child, win, holes)
+        elif isinstance(node, WindowPane):
+            arcs = node.arch_outer
+            pL = arcs[0].start
+            pR = arcs[-1].end
+            parts = [f"M {pL.x:.4f} {pL.y:.4f}"]
+            for arc in arcs:
+                parts.append(arc_svg(arc))
+            parts.append(f"L {pR.x:.4f} {node.sill_y:.4f}")
+            parts.append(f"L {pL.x:.4f} {node.sill_y:.4f}")
+            parts.append("Z")
+            holes.append(" ".join(parts))
+
+    def _draw_cusp_strokes(self, root, win, bw):
+        """Draw cusp foil arcs as strokes over the border plane."""
+        p = self._path
+        sw = bw * 0.5 if bw > 0 else 0.015
+
+        def draw_node(node):
+            if isinstance(node, ComposedWindow):
+                for child in node.children:
+                    draw_node(child)
+            elif isinstance(node, WindowPane):
+                for cusp_arcs in node.cutouts:
+                    for a in cusp_arcs:
+                        p(root, f"M {a.start.x:.4f} {a.start.y:.4f} {arc_svg(a, a.long_way)}",
+                          fill='none', stroke='#666', sw=sw, cls='cusp')
+
+        draw_node(win.root)
+
+    def _draw_debug_ridges(self, root, win, bw):
+        p = self._path
+        l = self._line
+        hw = win.width / 2
+        sill_y = win.height
+
+        p(root, path_svg(win.outer_arch), '#888', sw=0.008, cls='debug-outer-arch', dash='4,3')
+
+        def debug_node(node):
+            if isinstance(node, ComposedWindow):
+                for child in node.children:
+                    debug_node(child)
+            elif isinstance(node, WindowPane):
+                p(root, path_svg(node.arch), '#888', sw=0.008, cls='debug-sub-arch', dash='4,3')
+                l(root, node.x_left, node.arch[0].start.y,
+                  node.x_left, node.sill_y, stroke='#888', sw=0.008, dash='4,3')
+                l(root, node.x_right, node.arch[-1].end.y,
+                  node.x_right, node.sill_y, stroke='#888', sw=0.008, dash='4,3')
+                for cusp_arcs in node.cutouts:
+                    for a in cusp_arcs:
+                        p(root, f"M {a.start.x:.4f} {a.start.y:.4f} {arc_svg(a, a.long_way)}",
+                          '#666', sw=0.008, cls='debug-cusp', dash='2,2')
+
+        debug_node(win.root)
+        l(root, -hw, sill_y, hw, sill_y, stroke='#888', sw=0.008, dash='4,3')
 
 
 # ─── DXFRenderer (stub) ───────────────────────────────────────────────────
