@@ -95,6 +95,8 @@ class SVGRenderer:
         l(root, hw, 0, hw, sill_y, stroke='black', sw=0.025)
         l(root, -hw, sill_y, hw, sill_y, stroke='black', sw=0.025)
 
+        self._render_debug(root, win)
+
         ET.ElementTree(root).write(output_path, encoding='utf-8', xml_declaration=True)
         print(f"  -> {output_path}")
 
@@ -131,7 +133,7 @@ class SVGRenderer:
 
         elif isinstance(node, WindowPane):
             # Draw arch
-            p(root, path_svg(node.arch), '#444', sw=0.02, cls='sub-arch')
+            p(root, path_svg(node.arch, close=False), '#444', sw=0.02, cls='sub-arch')
 
             # Draw cusps
             for cusp_arcs in node.cutouts:
@@ -146,7 +148,48 @@ class SVGRenderer:
                     p(root, path_svg(inst.boundary_arcs),
                       '#444', sw=0.02, cls='convex-triangle')
 
+    def _render_debug(self, root, win):
+        di = win.debug_info
+        if di is None:
+            return
+        p = self._path
+        l = self._line
 
+        # ── Construction circles (dotted) ────────────────────────────────
+        for circ in di.circles:
+            cx, cy, r = circ.cx, circ.cy, circ.r
+            d = (f"M {cx-r:.4f} {cy:.4f} "
+                 f"A {r:.4f} {r:.4f} 0 1 0 {cx+r:.4f} {cy:.4f} "
+                 f"A {r:.4f} {r:.4f} 0 1 0 {cx-r:.4f} {cy:.4f}")
+            p(root, d, stroke=circ.color, sw=0.008, dash='0.06,0.08', cls='debug-circle')
+
+        # ── Construction lines (dotted) ──────────────────────────────────
+        for line in di.lines:
+            l(root, line.x1, line.y1, line.x2, line.y2,
+              stroke=line.color, sw=0.008, dash='0.06,0.08', cls='debug-line')
+
+        # ── Point labels ─────────────────────────────────────────────────
+        for pt in di.points:
+            s = 0.02
+            x, y = pt.x, pt.y
+            p(root, f"M {x-s:.4f} {y-s:.4f} L {x+s:.4f} {y+s:.4f}",
+              stroke=pt.color, sw=0.008, cls='debug-point')
+            p(root, f"M {x-s:.4f} {y+s:.4f} L {x+s:.4f} {y-s:.4f}",
+              stroke=pt.color, sw=0.008, cls='debug-point')
+            label = pt.name
+            tx = x + 0.04
+            ty = y - 0.04
+            ET.SubElement(root, 'rect', {
+                'x': f'{tx:.4f}', 'y': f'{ty-0.07:.4f}',
+                'width': f'{len(label)*0.065:.4f}', 'height': '0.10',
+                'fill': 'white', 'fill-opacity': '0.85',
+                'rx': '0.015', 'ry': '0.015',
+            })
+            ET.SubElement(root, 'text', {
+                'x': f'{tx:.4f}', 'y': f'{ty:.4f}',
+                'fill': pt.color, 'font-size': '0.10',
+                'font-family': 'monospace', 'font-weight': 'bold',
+            }).text = label
 
 
 # ─── DXFRenderer (stub) ───────────────────────────────────────────────────

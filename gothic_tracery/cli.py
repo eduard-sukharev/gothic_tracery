@@ -84,6 +84,8 @@ def create_parser():
     parser.add_argument('--foil-type', choices=['round', 'pointed'], default='round')
     parser.add_argument('--pointedness', type=float, default=1.15)
     parser.add_argument('--orientation', choices=['standing', 'lying'], default='standing')
+    parser.add_argument('--debug', action='store_true',
+                        help='Render construction geometry (circles, lines, labeled points)')
     return parser
 
 
@@ -136,7 +138,7 @@ def main():
         print(_describe(kw))
 
         del kw['user_subwindows']
-        win = build_window(**kw)
+        win = build_window(**kw, debug=args.debug)
         renderer.render(win, fname)
 
     print("\nDone.")

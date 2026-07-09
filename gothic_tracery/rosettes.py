@@ -4,9 +4,10 @@ Rosette generators and placement layouts for Gothic window tracery.
 
 import math
 from dataclasses import dataclass
-from typing import List
+from typing import List, Optional
 
 from .geometry import Point, Arc, ellipse_line_intersection, multi_foil_rosette
+from .debug import DebugRecorder
 from .types import RosetteInstance
 
 
@@ -16,7 +17,8 @@ class RosetteGenerator:
     """Generates rosette foil geometry and border-plane hole boundaries."""
 
     def generate(self, center: Point, radius: float,
-                 tag: str = '', **params) -> RosetteInstance:
+                 tag: str = '', debug: Optional[DebugRecorder] = None,
+                 debug_group: str = 'rosette', **params) -> RosetteInstance:
         raise NotImplementedError
 
 
@@ -33,10 +35,12 @@ class MultiFoilRosette(RosetteGenerator):
         self.orientation = orientation
 
     def generate(self, center: Point, radius: float,
-                  tag: str = '', **params) -> RosetteInstance:
+                  tag: str = '', debug: Optional[DebugRecorder] = None,
+                  debug_group: str = 'rosette', **params) -> RosetteInstance:
         arcs = multi_foil_rosette(center, radius,
                                     self.n_foils, self.foil_type,
-                                    self.pointedness, self.orientation)
+                                    self.pointedness, self.orientation,
+                                    debug=debug, debug_group=debug_group)
         return RosetteInstance(center, radius, arcs, tag)
 
 
@@ -45,7 +49,8 @@ class MultiFoilRosette(RosetteGenerator):
 class RosetteLayout:
     """Determines where rosettes are placed in the window."""
 
-    def place(self, outer_arch, sub_windows, generator, params) -> List[RosetteInstance]:
+    def place(self, outer_arch, sub_windows, generator, params,
+              debug: Optional[DebugRecorder] = None) -> List[RosetteInstance]:
         raise NotImplementedError
 
 
@@ -55,20 +60,29 @@ class CentralRosetteLayout(RosetteLayout):
     """Single rosette centred in the largest spandrel space.
     This is the classic behaviour for 2-sub-window arrangements."""
 
-    def place(self, outer_arch, sub_windows, generator, params) -> List[RosetteInstance]:
+    def place(self, outer_arch, sub_windows, generator, params,
+              debug: Optional[DebugRecorder] = None) -> List[RosetteInstance]:
         if not sub_windows:
             return []
         ro = outer_arch[-1] if len(outer_arch) > 1 else outer_arch[0]
         ls = sub_windows[-1].arch[0]
-        center = ellipse_line_intersection(ro.center, ls.center,
-                                            ro.radius() + ls.radius(), 0)
+        f1, f2 = ro.center, ls.center
+        sum_dist = ro.radius() + ls.radius()
+        center = ellipse_line_intersection(f1, f2, sum_dist, 0)
+        if debug:
+            debug.point('f1', f1, 'rosette_layout')
+            debug.point('f2', f2, 'rosette_layout')
+            debug.line(f1, f2, 'rosette_layout')
         if center is None:
             width = abs(outer_arch[0].start.x - outer_arch[-1].end.x)
             center = Point(0, -width * 0.3)
+        if debug:
+            debug.point('center', center, 'rosette_layout')
         r_circle = ro.radius() - center.dist(ro.center)
         r_circle = max(0.01, r_circle)
         config = params.get('rosette_config', {})
-        return [generator.generate(center, r_circle, 'center', **config)]
+        return [generator.generate(center, r_circle, 'center',
+                                    debug=debug, debug_group='rosette', **config)]
 
 
 # ── PerSubWindowLayout ─────────────────────────────────────────────────────
@@ -84,7 +98,8 @@ class PerSubWindowLayout(RosetteLayout):
         }
     """
 
-    def place(self, outer_arch, sub_windows, generator, params) -> List[RosetteInstance]:
+    def place(self, outer_arch, sub_windows, generator, params,
+              debug: Optional[DebugRecorder] = None) -> List[RosetteInstance]:
         configs = params.get('rosette_configs', {})
         default_cfg = configs.get('default', {})
         center_cfg = configs.get('center', default_cfg)
@@ -101,13 +116,13 @@ class PerSubWindowLayout(RosetteLayout):
                 cfg = side_cfg
 
             cx = (sw.x_left + sw.x_right) / 2.0
-            # Rosette centre above the sub-window's arch tip
             sub_tip_y = sw.arch[len(sw.arch) // 2].start.y
             cy = sub_tip_y * 0.5
             sw_width = sw.x_right - sw.x_left
             radius = sw_width * 0.35
 
-            instances.append(generator.generate(Point(cx, cy), radius, tag, **cfg))
+            instances.append(generator.generate(Point(cx, cy), radius, tag,
+                                              debug=debug, debug_group=f'rosette_{i}', **cfg))
         return instances
 
 
@@ -125,10 +140,13 @@ class ConvexTriangleRosette(RosetteGenerator):
         self.orientation = orientation
 
     def generate_from_triangle(self, mt, pt_left, pt_right,
-                                side_length, tag='') -> RosetteInstance:
+                                side_length, tag='',
+                                debug: Optional[DebugRecorder] = None,
+                                debug_group: str = 'convex_triangle') -> RosetteInstance:
         from .geometry import convex_triangle_rosette
         boundary, foil_arcs, center, radius = convex_triangle_rosette(
             mt, pt_left, pt_right, side_length,
+            debug=debug, debug_group=debug_group,
         )
         return RosetteInstance(center, radius, foil_arcs, tag,
                                boundary_arcs=boundary)
@@ -141,7 +159,8 @@ class ConvexTriangleLayout(RosetteLayout):
     For exactly 2 sub-windows, places one triangle.
     For >2 sub-windows, places a triangle between each adjacent pair."""
 
-    def place(self, outer_arch, sub_windows, generator, params) -> List[RosetteInstance]:
+    def place(self, outer_arch, sub_windows, generator, params,
+              debug: Optional[DebugRecorder] = None) -> List[RosetteInstance]:
         if not isinstance(generator, ConvexTriangleRosette):
             return []
         n = len(sub_windows)
@@ -158,7 +177,8 @@ class ConvexTriangleLayout(RosetteLayout):
             side_length = abs(pt_left.x - pt_right.x)
             tag = f'pair_{i}_{i+1}'
             instances.append(
-                generator.generate_from_triangle(mt, pt_left, pt_right, side_length, tag)
+                generator.generate_from_triangle(mt, pt_left, pt_right, side_length, tag,
+                                                  debug=debug, debug_group=f'convex_triangle_{i}')
             )
         return instances
 

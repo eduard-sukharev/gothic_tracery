@@ -6,6 +6,7 @@ high-level parameters.
 import sys
 from typing import List, Tuple, Optional
 from .geometry import Point, Arc, generate_pane_cusps
+from .debug import DebugRecorder
 from .types import WindowGeometry, ComposedWindow, WindowPane
 from .shapes import ArchShape, PointedArch
 from .rosettes import (RosetteGenerator, RosetteLayout,
@@ -150,7 +151,8 @@ def build_window(width=4.0, height=6.0, excess=1.0,
                  arch_shape=None, sub_arch_shape=None,
                  rosette_generator=None, rosette_layout=None,
                  n_cusps=3,
-                 rosette_type='circle'):
+                 rosette_type='circle',
+                 debug=False):
     """
     Build a Gothic window as a recursive composition tree.
 
@@ -161,6 +163,8 @@ def build_window(width=4.0, height=6.0, excess=1.0,
         WindowPane with cusps (thesis first subtype).
     n_cusps: number of cusps per WindowPane leaf (0 = none).
     """
+    debug_recorder = DebugRecorder(active=debug)
+
     if arch_shape is None:
         arch_shape = PointedArch()
     if sub_arch_shape is None:
@@ -169,7 +173,8 @@ def build_window(width=4.0, height=6.0, excess=1.0,
     hw = width / 2
     pL = Point(-hw, 0)
     pR = Point(hw, 0)
-    outer_arch = arch_shape.compute(pL, pR, excess)
+    outer_arch = arch_shape.compute(pL, pR, excess,
+                                     debug=debug_recorder, debug_group='outer_arch')
 
     # ── Build child panes or windows ──────────────────────────────────────
     if n_subwindows == 0:
@@ -189,11 +194,14 @@ def build_window(width=4.0, height=6.0, excess=1.0,
             x_left = -hw + i * sw_width
             x_right = x_left + sw_width
             sw_arch = sub_arch_shape.compute(
-                Point(x_left, 0), Point(x_right, 0), excess)
+                Point(x_left, 0), Point(x_right, 0), excess,
+                debug=debug_recorder, debug_group=f'sub_arch_{i}')
             children.append(WindowPane(
                 x_left=x_left, x_right=x_right,
                 arch=sw_arch,
-                cutouts=generate_pane_cusps(sw_arch, x_left, x_right, n_cusps),
+                cutouts=generate_pane_cusps(sw_arch, x_left, x_right, n_cusps,
+                                             debug=debug_recorder,
+                                             debug_group=f'cusps_{i}'),
                 sill_y=height,
             ))
 
@@ -215,7 +223,8 @@ def build_window(width=4.0, height=6.0, excess=1.0,
                 _rl = CentralRosetteLayout()
 
     if _rg is not None and _rl is not None:
-        rosette_instances = _rl.place(outer_arch, children, _rg, {})
+        rosette_instances = _rl.place(outer_arch, children, _rg, {},
+                                       debug=debug_recorder)
         rosette_arcs = [arc for inst in rosette_instances for arc in inst.arcs]
         if rosette_instances:
             center = rosette_instances[0].center
@@ -237,6 +246,7 @@ def build_window(width=4.0, height=6.0, excess=1.0,
         circle_radius=r_circle,
         rosette=rosette_arcs,
         rosette_instances=rosette_instances,
+        debug_info=debug_recorder.to_debug_info(),
     )
 
 

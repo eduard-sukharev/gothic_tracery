@@ -5,7 +5,9 @@ Pure math, no I/O or rendering concerns.
 
 import math
 from dataclasses import dataclass
-from typing import List, Tuple, Optional
+from typing import List, Optional, Tuple
+
+from .debug import DebugRecorder
 
 
 @dataclass
@@ -118,7 +120,9 @@ def _arc_point(arc: Arc, t: float) -> Point:
 
 
 def generate_pane_cusps(arch_arcs: List[Arc], left_x: float, right_x: float,
-                        n_cusps: int = 3) -> List[List[Arc]]:
+                        n_cusps: int = 3,
+                        debug: Optional[DebugRecorder] = None,
+                        debug_group: str = 'cusps') -> List[List[Arc]]:
     """
     Generate cusp cutouts under a pointed arch for a window pane.
 
@@ -168,40 +172,14 @@ def generate_pane_cusps(arch_arcs: List[Arc], left_x: float, right_x: float,
     if n_cusps < 3:
         return []
 
-    # ── Three-cusp trefoil: three equal circles, all tangent to arch arcs ─
-    margin = 1e-10
+    # ── Three-cusp trefoil: circles positioned via convex triangle rosette ──
+    pL = left_arc.start
+    pR = right_arc.end
+    pt = left_arc.end  # arch tip
 
-    def _clamp(v, lo, hi):
-        return max(lo, min(hi, v))
-
-    # Choose cusp radius as a fraction of half-width.
-    cusp_r = hw * 0.4
-
-    # Distance from arch-arc center (mR/mL) to any cusp circle center.
-    d = r_arch - cusp_r
-
-    # Guard: d must be >= hw (so sqrt(d² - hw²) is real) and <= r_arch.
-    if d < hw + margin:
-        d = hw + margin
-        cusp_r = r_arch - d
-    if d > r_arch:
-        d = r_arch
-        cusp_r = 0
-
-    # 1. Top circle center — on centerline, distance d from mR.
-    ct_y = -math.sqrt(max(margin, d * d - hw * hw))
-    Ct = Point(cx, ct_y)
-
-    # 2. Left circle center — intersection of (mR, d) and (Ct, 2*cusp_r).
-    i1, i2 = circle_intersection(mR, d, Ct, 2.0 * cusp_r)
-    # Pick the intersection with x < cx (left side).
-    if i1.x < cx:
-        Cl = i1
-    else:
-        Cl = i2
-
-    # 3. Right circle center — mirror of Cl about centerline.
-    Cr = Point(2.0 * cx - Cl.x, Cl.y)
+    Ct, Cl, Cr, cusp_r = _solve_trefoil_circles(pt, pL, pR, span)
+    if Cl is None:
+        return []
 
     # ── Tangent / contact points ──────────────────────────────────────────
     def _arch_tangent(cusp_center: Point, arch_center: Point) -> Point:
@@ -226,9 +204,19 @@ def generate_pane_cusps(arch_arcs: List[Arc], left_x: float, right_x: float,
     T_LC = _circle_tangent(Ct, Cl)   # top circle ↔ left circle
     T_RC = _circle_tangent(Ct, Cr)   # top circle ↔ right circle
 
-    # Arch base points
-    pL = left_arc.start
-    pR = right_arc.end
+    if debug:
+        debug.point('Ct', Ct, debug_group)
+        debug.point('Cl', Cl, debug_group)
+        debug.point('Cr', Cr, debug_group)
+        debug.point('L_arch', L_arch, debug_group)
+        debug.point('R_arch', R_arch, debug_group)
+        debug.point('T_LC', T_LC, debug_group)
+        debug.point('T_tl', T_tl, debug_group)
+        debug.point('T_tr', T_tr, debug_group)
+        debug.point('T_RC', T_RC, debug_group)
+        debug.circle(Ct, cusp_r, debug_group)
+        debug.circle(Cl, cusp_r, debug_group)
+        debug.circle(Cr, cusp_r, debug_group)
 
     # ── Build the 5 arcs on cusp circles ──────────────────────────────────
     # The arch sub-segments (mL→L_arch, R_arch→mR) are already drawn by the
@@ -242,41 +230,13 @@ def generate_pane_cusps(arch_arcs: List[Arc], left_x: float, right_x: float,
     ]
 
 
-def convex_triangle_rosette(
+def _solve_trefoil_circles(
     mt: Point,
     pt_left: Point,
     pt_right: Point,
     side_length: float,
-) -> Tuple[List[Arc], List[Arc], Point, float]:
-    """
-    Convex triangle rosette for the core equilateral triangle.
-
-    Three vertices (mt, pt_left, pt_right) form an equilateral triangle
-    with the given side_length.  Three boundary arcs, each centered at one
-    vertex with radius = side_length (short way), form a curved triangle
-    that bulges outward.
-
-    Inside, three equal circles (trefoil) are inscribed at each corner —
-    each tangent to the two boundary arcs meeting there and to the other
-    two circles.  The visible foil arcs (long way around each circle) form
-    a scalloped trefoil boundary.
-
-    Returns (boundary_arcs, foil_arcs, centroid, radius).
-    """
+) -> Tuple[Optional[Point], Optional[Point], Optional[Point], float]:
     cx = (pt_left.x + pt_right.x) / 2.0
-
-    # ── Three boundary arcs: each centered at one vertex, radius = side_length ──
-    # Arc start→end, center, short way (long_way=False).
-    boundaries = [
-        Arc(pt_left, mt, pt_right, long_way=False),   # bottom: center=mt
-        Arc(pt_right, pt_left, mt, long_way=False),    # left: center=pt_left
-        Arc(mt, pt_right, pt_left, long_way=False),    # right: center=pt_right
-    ]
-
-    # ── Three equal foil circles (binary search) ──────────────────────────
-    # Each foil centre is at distance (side_length - r) from two vertices.
-    # Top circle Ct on centreline; left/right Cl/Cr symmetric.
-    # Solve r via binary search on f(r) = dist(Ct(r), Cl(r)) - 2r.
 
     def _compute_Ct(r):
         d = side_length - r
@@ -322,17 +282,50 @@ def convex_triangle_rosette(
             best_Ct = Ct
             best_Cl = Cl
         if d_actual > target:
-            lo = mid  # circles too far apart, grow them
+            lo = mid
         else:
-            hi = mid  # circles too close, shrink them
+            hi = mid
 
-    r = best_r
-    Ct = best_Ct
-    Cl = best_Cl
+    if best_Cl is None:
+        return None, None, None, 0.0
+
+    Cr = Point(2.0 * cx - best_Cl.x, best_Cl.y)
+    return best_Ct, best_Cl, Cr, best_r
+
+
+def convex_triangle_rosette(
+    mt: Point,
+    pt_left: Point,
+    pt_right: Point,
+    side_length: float,
+    debug: Optional[DebugRecorder] = None,
+    debug_group: str = 'convex_triangle',
+) -> Tuple[List[Arc], List[Arc], Point, float]:
+    """
+    Convex triangle rosette for the core equilateral triangle.
+
+    Three vertices (mt, pt_left, pt_right) form an equilateral triangle
+    with the given side_length.  Three boundary arcs, each centered at one
+    vertex with radius = side_length (short way), form a curved triangle
+    that bulges outward.
+
+    Inside, three equal circles (trefoil) are inscribed at each corner —
+    each tangent to the two boundary arcs meeting there and to the other
+    two circles.  The visible foil arcs (long way around each circle) form
+    a scalloped trefoil boundary.
+
+    Returns (boundary_arcs, foil_arcs, centroid, radius).
+    """
+    # ── Three boundary arcs: each centered at one vertex, radius = side_length ──
+    boundaries = [
+        Arc(pt_left, mt, pt_right, long_way=False),   # bottom: center=mt
+        Arc(pt_right, pt_left, mt, long_way=False),    # left: center=pt_left
+        Arc(mt, pt_right, pt_left, long_way=False),    # right: center=pt_right
+    ]
+
+    Ct, Cl, Cr, r = _solve_trefoil_circles(mt, pt_left, pt_right, side_length)
     if Cl is None:
         return boundaries, [], Point(0.0, 0.0), 0.01
-
-    Cr = Point(2.0 * cx - Cl.x, Cl.y)
 
     # ── Tangent / contact points ────────────────────────────────────────
     def _tpt(c1, c2):
@@ -353,6 +346,20 @@ def convex_triangle_rosette(
         Arc(T_LR, Cl, T_LC, long_way=True),
     ]
 
+    if debug:
+        debug.point('mt', mt, debug_group)
+        debug.point('pt_left', pt_left, debug_group)
+        debug.point('pt_right', pt_right, debug_group)
+        debug.point('Ct', Ct, debug_group)
+        debug.point('Cl', Cl, debug_group)
+        debug.point('Cr', Cr, debug_group)
+        debug.point('T_LC', T_LC, debug_group)
+        debug.point('T_TR', T_TR, debug_group)
+        debug.point('T_LR', T_LR, debug_group)
+        debug.circle(Ct, r, debug_group)
+        debug.circle(Cl, r, debug_group)
+        debug.circle(Cr, r, debug_group)
+
     center = Point(0.0, (mt.y + pt_left.y + pt_right.y) / 3.0)
     radius = max(0.01, r * 1.5)
 
@@ -360,7 +367,9 @@ def convex_triangle_rosette(
 
 
 def multi_foil_rosette(center: Point, radius: float, n: int,
-                       foil_type='round', pointedness=1.15, orientation='standing') -> List[Arc]:
+                       foil_type='round', pointedness=1.15, orientation='standing',
+                       debug: Optional[DebugRecorder] = None,
+                       debug_group: str = 'rosette') -> List[Arc]:
     """
     Generate multi-foil rosette.
     """
@@ -368,6 +377,10 @@ def multi_foil_rosette(center: Point, radius: float, n: int,
     r_foil = math.sin(alpha/2)/(1+math.sin(alpha/2))*radius
     off = -math.pi/2 if orientation == 'standing' else -math.pi/2 + alpha/2
     arcs = []
+
+    if debug:
+        debug.point('center', center, debug_group)
+        debug.circle(center, radius, debug_group)
 
     for i in range(n):
         ang = i*alpha + off
@@ -386,6 +399,13 @@ def multi_foil_rosette(center: Point, radius: float, n: int,
                   center.y + tangent_len*math.sin(theta-phi))
         b = Point(center.x + tangent_len*math.cos(theta+phi),
                   center.y + tangent_len*math.sin(theta+phi))
+
+        if debug:
+            tag = f'f{i}'
+            debug.point(f'{tag}_fc', fc, debug_group)
+            debug.point(f'{tag}_a', a, debug_group)
+            debug.point(f'{tag}_b', b, debug_group)
+            debug.circle(fc, r_foil, debug_group)
 
         if foil_type == 'round':
             arcs.append(Arc(a, fc, b))

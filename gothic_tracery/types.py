@@ -7,9 +7,10 @@ which is either another ComposedWindow or a leaf WindowPane.
 
 from __future__ import annotations
 from dataclasses import dataclass, field
-from typing import List, Union
+from typing import List, Optional, Union
 
 from .geometry import Point, Arc
+from .debug import DebugInfo
 
 
 @dataclass
@@ -58,3 +59,4 @@ class WindowGeometry:
     circle_radius: float
     rosette: List[Arc]
     rosette_instances: List[RosetteInstance]
+    debug_info: Optional[DebugInfo] = None

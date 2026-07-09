@@ -8,14 +8,17 @@ All coordinates are SVG-native (y increases downward; arch tip has y < 0).
 """
 
 import math
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 from .geometry import Point, Arc, circle_intersection
+from .debug import DebugRecorder
 
 
 class ArchShape:
     """Protocol for an arch shape strategy."""
 
-    def compute(self, pL: Point, pR: Point, excess: float) -> List[Arc]:
+    def compute(self, pL: Point, pR: Point, excess: float,
+                debug: Optional[DebugRecorder] = None,
+                debug_group: str = 'arch') -> List[Arc]:
         """Build the arch from pL to pR.  Returns a list of Arc segments
         that form a continuous path from pL to pR through the arch tip(s).
         """
@@ -39,7 +42,9 @@ class PointedArch(ArchShape):
     (flatter) arch.
     """
 
-    def compute(self, pL: Point, pR: Point, excess: float) -> List[Arc]:
+    def compute(self, pL: Point, pR: Point, excess: float,
+                debug: Optional[DebugRecorder] = None,
+                debug_group: str = 'arch') -> List[Arc]:
         span = pL.dist(pR)
         r = excess * span
         d = (excess - 1.0) * span
@@ -47,6 +52,18 @@ class PointedArch(ArchShape):
         mR = Point(pR.x + d, pR.y)
         q1, q2 = circle_intersection(mL, r, mR, r)
         tip = q1 if q1.y < q2.y else q2
+
+        if debug:
+            debug.point('pL', pL, debug_group)
+            debug.point('pR', pR, debug_group)
+            debug.point('mL', mL, debug_group)
+            debug.point('mR', mR, debug_group)
+            debug.point('q1', q1, debug_group)
+            debug.point('q2', q2, debug_group)
+            debug.point('tip', tip, debug_group)
+            debug.circle(mL, r, debug_group)
+            debug.circle(mR, r, debug_group)
+
         return [Arc(pL, mR, tip), Arc(tip, mL, pR)]
 
     def rosette_foci(self, arcs: List[Arc]) -> Tuple[Point, Point, float]:
