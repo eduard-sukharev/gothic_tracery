@@ -3,22 +3,154 @@ Window style generation — builds a recursive WindowSpec tree from
 high-level parameters.
 """
 
+import sys
 from typing import List, Tuple, Optional
 from .geometry import Point, Arc, generate_pane_cusps
-from .graph import Ridge, Curve
 from .types import WindowGeometry, ComposedWindow, WindowPane
-from .rosettes import RosetteInstance
 from .shapes import ArchShape, PointedArch
-from .rosettes import RosetteGenerator, RosetteLayout, MultiFoilRosette, CentralRosetteLayout
+from .rosettes import (RosetteGenerator, RosetteLayout,
+                        MultiFoilRosette, CentralRosetteLayout,
+                        ConvexTriangleRosette, ConvexTriangleLayout)
+
+# Pool of reasonable n_subwindows values for random selection.
+# The validator accepts any even number; this caps the random draw.
+_RANDOM_SUBWINDOW_CHOICES = [1, 2, 3, 4, 6, 8]
 
 
-def build_window(width=4.0, height=6.0, excess=1.0, sub_offset=0.5,
+def _validate_subwindows(n):
+    """Valid per user spec: 1 (single pane), 3, or any even number."""
+    return n == 1 or n == 3 or (n % 2 == 0 and n > 0)
+
+
+def resolve_window_params(
+    rosette_type=None, n_foils=None, n_subwindows=None,
+    no_rosette=False,
+    width=4.0, height=6.0, excess=1.0,
+    foil_type='round', pointedness=1.15, orientation='standing',
+    n_cusps=3,
+    randomize_missing=False, rng=None,
+):
+    """Normalize and/or randomize window parameters.
+
+    When *randomize_missing* is True, unspecified parameters
+    (rosette_type, n_foils, n_subwindows) are filled with random
+    choices.  Otherwise explicit defaults are used.
+
+    Returns a dict suitable for ``**build_window()``, plus the extra
+    key ``user_subwindows`` (the user-facing count, where 1 = single
+    pane).  Raises ValueError on invalid combinations.
+
+    *rng* may be a ``random.Random`` instance; defaults to the module.
+    """
+    if rng is None:
+        import random as rng
+
+    # ── Detect whether the caller explicitly requested rosette features ──
+    rosette_explicit = not no_rosette and (
+        rosette_type is not None or n_foils is not None
+    )
+
+    # ── n_subwindows ─────────────────────────────────────────────────
+    if n_subwindows is None:
+        if randomize_missing:
+            if rosette_explicit:
+                choices = [v for v in _RANDOM_SUBWINDOW_CHOICES if v != 1]
+            else:
+                choices = _RANDOM_SUBWINDOW_CHOICES
+            n_subwindows = rng.choice(choices)
+        else:
+            n_subwindows = 2  # default
+    elif not _validate_subwindows(n_subwindows):
+        raise ValueError(
+            f"n_subwindows={n_subwindows} is not valid. "
+            f"Use 1 (single pane), 3, or any even number."
+        )
+
+    user_subwindows = n_subwindows
+    if n_subwindows == 1:
+        n_subwindows = 0
+
+    # ── Single-pane windows never have rosettes ──────────────────────
+    if n_subwindows == 0:
+        if rosette_explicit:
+            print("Warning: single-pane windows cannot host rosettes; "
+                  "rosette suppressed.", file=sys.stderr)
+        return _build_result('circle', 0, 0, user_subwindows,
+                             width, height, excess,
+                             foil_type, pointedness, orientation, n_cusps)
+
+    if no_rosette:
+        return _build_result('circle', 0, n_subwindows, user_subwindows,
+                             width, height, excess,
+                             foil_type, pointedness, orientation, n_cusps)
+
+    # ── rosette_type ─────────────────────────────────────────────────
+    if rosette_type is None:
+        if randomize_missing:
+            r_choices = ['circle', 'triangle']
+            if n_foils is not None and n_foils != 3:
+                r_choices = ['circle']
+            rosette_type = rng.choice(r_choices)
+        else:
+            rosette_type = 'circle'
+
+    # ── Warn about pointless params for triangle rosettes ────────────
+    if rosette_type == 'triangle':
+        if n_foils is not None and n_foils != 3:
+            print(f"Warning: triangle rosette uses 3 foils; "
+                  f"ignoring n_foils={n_foils}.", file=sys.stderr)
+        if foil_type != 'round':
+            print(f"Warning: triangle rosettes only support round foils; "
+                  f"ignoring foil_type='{foil_type}'.", file=sys.stderr)
+        if orientation != 'standing':
+            print(f"Warning: triangle rosettes use standing orientation; "
+                  f"ignoring orientation='{orientation}'.", file=sys.stderr)
+        n_foils = 3
+        return _build_result(rosette_type, n_foils, n_subwindows, user_subwindows,
+                             width, height, excess,
+                             'round', pointedness, 'standing', n_cusps)
+
+    # ── Circle rosette: n_foils ──────────────────────────────────────
+    if n_foils is None:
+        if randomize_missing:
+            n_foils = rng.choice([3, 4, 6, 8])
+        else:
+            n_foils = 3
+    elif n_foils not in (3, 4, 6, 8):
+        print(f"Warning: n_foils={n_foils} not supported for circle "
+              f"rosette; using 3.", file=sys.stderr)
+        n_foils = 3
+
+    return _build_result(rosette_type, n_foils, n_subwindows, user_subwindows,
+                         width, height, excess,
+                         foil_type, pointedness, orientation, n_cusps)
+
+
+def _build_result(rosette_type, n_foils, n_subwindows, user_subwindows,
+                  width, height, excess,
+                  foil_type, pointedness, orientation, n_cusps):
+    return {
+        'rosette_type': rosette_type,
+        'n_foils': n_foils,
+        'n_subwindows': n_subwindows,
+        'user_subwindows': user_subwindows,
+        'width': width,
+        'height': height,
+        'excess': excess,
+        'foil_type': foil_type,
+        'pointedness': pointedness,
+        'orientation': orientation,
+        'n_cusps': n_cusps,
+    }
+
+
+def build_window(width=4.0, height=6.0, excess=1.0,
                  n_subwindows=2, n_foils=3, foil_type='round',
                  pointedness=1.15, orientation='standing',
-                 border_width=0.0,
                  arch_shape=None, sub_arch_shape=None,
                  rosette_generator=None, rosette_layout=None,
-                 n_cusps=3):
+                 n_cusps=3,
+                 rosette_type='circle'):
     """
     Build a Gothic window as a recursive composition tree.
 
@@ -28,7 +160,6 @@ def build_window(width=4.0, height=6.0, excess=1.0, sub_offset=0.5,
     n_subwindows: number of sub-windows (lancets). 0 produces a single
         WindowPane with cusps (thesis first subtype).
     n_cusps: number of cusps per WindowPane leaf (0 = none).
-    border_width: uniform border width.
     """
     if arch_shape is None:
         arch_shape = PointedArch()
@@ -36,51 +167,32 @@ def build_window(width=4.0, height=6.0, excess=1.0, sub_offset=0.5,
         sub_arch_shape = arch_shape
 
     hw = width / 2
-    sub_base = sub_offset
-
     pL = Point(-hw, 0)
     pR = Point(hw, 0)
     outer_arch = arch_shape.compute(pL, pR, excess)
 
-    if border_width > 0:
-        outer_arch_outer = arch_shape.compute_offset(pL, pR, excess, -border_width)
-    else:
-        outer_arch_outer = outer_arch
-
     # ── Build child panes or windows ──────────────────────────────────────
     if n_subwindows == 0:
         # Single leaf pane with cusps
-        if border_width > 0:
-            pane_arch_outer = arch_shape.compute_offset(pL, pR, excess, border_width)
-        else:
-            pane_arch_outer = outer_arch
         pane = WindowPane(
             x_left=-hw, x_right=hw,
             arch=outer_arch,
-            arch_outer=pane_arch_outer,
             cutouts=generate_pane_cusps(outer_arch, -hw, hw, n_cusps),
             sill_y=height,
         )
         children = [pane]
     else:
-        # Multiple sub-windows, each a leaf pane
+        # Multiple sub-windows, each a leaf pane (sub_offset = 0 for core)
         sw_width = width / n_subwindows
         children = []
         for i in range(n_subwindows):
             x_left = -hw + i * sw_width
             x_right = x_left + sw_width
             sw_arch = sub_arch_shape.compute(
-                Point(x_left, sub_base), Point(x_right, sub_base), excess)
-            if border_width > 0:
-                sw_arch_outer = sub_arch_shape.compute_offset(
-                    Point(x_left, sub_base), Point(x_right, sub_base),
-                    excess, border_width)
-            else:
-                sw_arch_outer = sw_arch
+                Point(x_left, 0), Point(x_right, 0), excess)
             children.append(WindowPane(
                 x_left=x_left, x_right=x_right,
                 arch=sw_arch,
-                arch_outer=sw_arch_outer,
                 cutouts=generate_pane_cusps(sw_arch, x_left, x_right, n_cusps),
                 sill_y=height,
             ))
@@ -95,8 +207,12 @@ def build_window(width=4.0, height=6.0, excess=1.0, sub_offset=0.5,
     _rl = rosette_layout
     if _rg is None and _rl is None:
         if n_foils > 0 and n_subwindows > 0:
-            _rg = MultiFoilRosette(n_foils, foil_type, pointedness, orientation)
-            _rl = CentralRosetteLayout()
+            if rosette_type == 'triangle' and n_subwindows >= 2:
+                _rg = ConvexTriangleRosette(3, foil_type, pointedness, orientation)
+                _rl = ConvexTriangleLayout()
+            else:
+                _rg = MultiFoilRosette(n_foils, foil_type, pointedness, orientation)
+                _rl = CentralRosetteLayout()
 
     if _rg is not None and _rl is not None:
         rosette_instances = _rl.place(outer_arch, children, _rg, {})
@@ -108,20 +224,15 @@ def build_window(width=4.0, height=6.0, excess=1.0, sub_offset=0.5,
     root = ComposedWindow(
         x_left=-hw, x_right=hw,
         outer_arch=outer_arch,
-        outer_arch_outer=outer_arch_outer,
         children=children,
         rosette_instances=rosette_instances,
-        sub_base=sub_base,
     )
 
     return WindowGeometry(
         width=width,
         height=height,
-        border_width=border_width,
         root=root,
-        sub_base=sub_base,
         outer_arch=outer_arch,
-        outer_arch_outer=outer_arch_outer,
         circle_center=center,
         circle_radius=r_circle,
         rosette=rosette_arcs,
@@ -129,101 +240,4 @@ def build_window(width=4.0, height=6.0, excess=1.0, sub_offset=0.5,
     )
 
 
-def _arc_to_curve(arc) -> Curve:
-    return Curve(arc.start, arc.end, arc.center)
 
-
-class GothicStyle:
-    """Gothic window style — generates ridge curves for the planar graph."""
-
-    @staticmethod
-    def generate_ridges(params: dict) -> Tuple[List[Ridge], dict]:
-        win = build_window(**params)
-        bw = params.get('border_width', 0)
-        ridges: List[Ridge] = []
-
-        def walk_composed(cw: ComposedWindow):
-            hw = cw.x_right
-            sill_y = win.height
-            sub_base = cw.sub_base
-
-            if bw > 0:
-                # Outer arch ridges
-                arcs = cw.outer_arch
-                for idx, arc in enumerate(arcs):
-                    lo = bw if idx == 0 else (bw / 2 if 0 < idx < len(arcs) - 1 else 0)
-                    ro = bw if idx == len(arcs) - 1 else (bw / 2 if 0 < idx < len(arcs) - 1 else 0)
-                    ridges.append(Ridge(_arc_to_curve(arc), lo, ro, 'outer_arch'))
-
-                # Rosette circles
-                for inst in cw.rosette_instances:
-                    c = inst.center
-                    r = inst.radius
-                    top = Arc(Point(c.x, c.y - r), c, Point(c.x, c.y + r))
-                    ridges.append(Ridge(_arc_to_curve(top), 0, bw, 'rosette'))
-                    bot = Arc(Point(c.x, c.y + r), c, Point(c.x, c.y - r))
-                    ridges.append(Ridge(_arc_to_curve(bot), bw, 0, 'rosette'))
-
-            # Recurse into children
-            for idx, child in enumerate(cw.children):
-                if isinstance(child, ComposedWindow):
-                    walk_composed(child)
-                elif isinstance(child, WindowPane):
-                    walk_pane(child, idx, cw)
-
-        def walk_pane(pane: WindowPane, idx: int, parent: ComposedWindow):
-            if bw <= 0:
-                return
-
-            # Arch ridges
-            arcs = pane.arch
-            for aidx, arc in enumerate(arcs):
-                lo = bw if aidx == 0 else 0
-                ro = bw if aidx == len(arcs) - 1 else 0
-                ridges.append(Ridge(_arc_to_curve(arc), lo, ro, 'sub_arch'))
-
-            # Side walls — only at extreme edges of the parent
-            if pane.x_left == parent.x_left:
-                ridges.append(Ridge(
-                    Curve.from_line(Point(pane.x_left, pane.arch[0].start.y),
-                                    Point(pane.x_left, pane.sill_y)),
-                    bw, bw, 'mullion'
-                ))
-            if pane.x_right == parent.x_right:
-                ridges.append(Ridge(
-                    Curve.from_line(Point(pane.x_right, pane.arch[-1].end.y),
-                                    Point(pane.x_right, pane.sill_y)),
-                    bw, bw, 'mullion'
-                ))
-            # Internal mullions (between sibling panes)
-            if idx < len(parent.children) - 1 and pane.x_right != parent.x_right:
-                ridges.append(Ridge(
-                    Curve.from_line(Point(pane.x_right, pane.arch[-1].end.y),
-                                    Point(pane.x_right, pane.sill_y)),
-                    bw, bw, 'mullion'
-                ))
-
-        # Process the root
-        root = win.root
-        hw = root.x_right
-        sill_y = win.height
-
-        if bw > 0:
-            # Left and right outer walls
-            ridges.append(Ridge(
-                Curve.from_line(Point(-hw, 0), Point(-hw, sill_y)),
-                bw, bw, 'mullion'
-            ))
-            ridges.append(Ridge(
-                Curve.from_line(Point(hw, 0), Point(hw, sill_y)),
-                bw, bw, 'mullion'
-            ))
-            # Sill
-            ridges.append(Ridge(
-                Curve.from_line(Point(-hw - bw, sill_y), Point(hw + bw, sill_y)),
-                0, 0, 'sill'
-            ))
-
-        walk_composed(root)
-
-        return ridges, {'window': win}

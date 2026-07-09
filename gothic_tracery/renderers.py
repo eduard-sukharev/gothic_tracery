@@ -1,15 +1,12 @@
 """
-Renderers — consume cycles from PlanarGraph + style metadata, produce output files.
-
-Each renderer is a class with a .render(cycles, metadata, params, output_path) method.
+Renderers — consume window geometry and produce SVG output files.
 """
 
 import math
 import xml.etree.ElementTree as ET
-from typing import List, Union
+from typing import List
 
 from .geometry import Point, Arc
-from .graph import Cycle
 from .types import WindowGeometry, ComposedWindow, WindowPane
 
 
@@ -42,22 +39,6 @@ def path_svg(arcs: List[Arc], close=True) -> str:
     return " ".join(parts)
 
 
-def _cycle_to_svg(cycle: Cycle) -> str:
-    """Convert a Cycle (list of Curve objects) to an SVG path string."""
-    if not cycle.edges:
-        return ""
-    first = cycle.edges[0]
-    parts = [f"M {first.p1.x:.4f} {first.p1.y:.4f}"]
-    for c in cycle.edges:
-        arc = c.to_arc()
-        if arc is None:
-            parts.append(f"L {c.p2.x:.4f} {c.p2.y:.4f}")
-        else:
-            parts.append(arc_svg(arc))
-    parts.append("Z")
-    return " ".join(parts)
-
-
 def _arch_tip(arcs):
     """Return the apex point of an arch — the shared endpoint of the
     two innermost arcs."""
@@ -67,18 +48,10 @@ def _arch_tip(arcs):
 # ─── SVGRenderer ──────────────────────────────────────────────────────────
 
 class SVGRenderer:
-    """Produces SVG output from PlanarGraph cycles + style metadata."""
+    """Produces SVG output from window geometry."""
 
-    def render(self, cycles: List[Cycle], metadata: dict, params: dict, output_path: str) -> None:
-        bw = params.get('border_width', 0)
-        win = metadata.get('window')
-        if win is None:
-            raise ValueError("metadata must contain 'window' key")
-
-        if bw > 0:
-            self._render_thick(cycles, win, params, output_path)
-        else:
-            self._render_thin(win, output_path)
+    def render(self, win, output_path):
+        self._render_thin(win, output_path)
 
     def _make_root(self, win):
         margin = 0.5
@@ -133,10 +106,19 @@ class SVGRenderer:
             # Draw outer arch
             p(root, path_svg(node.outer_arch), 'black', sw=0.025, cls='outer-arch')
 
-            # Draw rosette
+            # Draw rosette foils
             for arc_data in win.rosette:
                 p(root, f"M {arc_data.start.x:.4f} {arc_data.start.y:.4f} {arc_svg(arc_data, long_way=True)}",
                   '#666', sw=0.015, cls='foil')
+
+            # Draw rosette enclosing circle (for multi-foil rosettes without boundary arcs)
+            for inst in node.rosette_instances:
+                if inst.radius > 0.01 and not inst.boundary_arcs:
+                    cx, cy, r = inst.center.x, inst.center.y, inst.radius
+                    d = (f"M {cx-r:.4f} {cy:.4f} "
+                         f"A {r:.4f} {r:.4f} 0 1 0 {cx+r:.4f} {cy:.4f} "
+                         f"A {r:.4f} {r:.4f} 0 1 0 {cx-r:.4f} {cy:.4f}")
+                    p(root, d, 'black', sw=0.025, cls='rosette-circle')
 
             # Recurse into children
             for child in node.children:
@@ -157,119 +139,23 @@ class SVGRenderer:
                     p(root, f"M {a.start.x:.4f} {a.start.y:.4f} {arc_svg(a, a.long_way)}",
                       '#555', sw=0.015, cls='cusp')
 
-    # ── Thick mode — evenodd path from cycles ────────────────────────────
-
-    def _render_thick(self, cycles, win, params, output_path):
-        root, hw, sill_y = self._make_root(win)
-        bw = params.get('border_width', 0)
-        p = self._path
-        l = self._line
-
-        # Outer boundary
-        oa = win.outer_arch_outer
-        pL = oa[0].start
-        pR = oa[-1].end
-        outer = [f"M {pL.x:.4f} {pL.y:.4f}"]
-        for arc in oa:
-            outer.append(arc_svg(arc))
-        outer.append(f"L {pR.x:.4f} {sill_y:.4f}")
-        outer.append(f"L {pL.x:.4f} {sill_y:.4f}")
-        outer.append("Z")
-
-        # Glass holes from PlanarGraph cycles
-        holes = []
-        if cycles:
-            for cycle in cycles:
-                if cycle.tag == 'glass_hole':
-                    holes.append(_cycle_to_svg(cycle))
-        else:
-            self._collect_holes_svg(win.root, win, holes)
-
-        border_d = " ".join(outer + holes)
-        p(root, border_d, fill='#ddd', stroke='black', sw=0.01,
-          cls='border-plane', fill_rule='evenodd')
-
-        # Cusp strokes on top of the border plane
-        self._draw_cusp_strokes(root, win, bw)
-
-        # Foil strokes
-        for arc_data in win.rosette:
-            p(root, f"M {arc_data.start.x:.4f} {arc_data.start.y:.4f} {arc_svg(arc_data, long_way=True)}",
-              fill='none', stroke='#666', sw=bw * 0.5, cls='foil')
-
-        # Debug ridge lines
-        self._draw_debug_ridges(root, win, bw)
-
-        ET.ElementTree(root).write(output_path, encoding='utf-8', xml_declaration=True)
-        print(f"  -> {output_path}")
-
-    def _collect_holes_svg(self, node, win, holes):
+        # Draw convex triangle boundary arcs from this ComposedWindow's rosettes
         if isinstance(node, ComposedWindow):
-            for child in node.children:
-                self._collect_holes_svg(child, win, holes)
-        elif isinstance(node, WindowPane):
-            arcs = node.arch_outer
-            pL = arcs[0].start
-            pR = arcs[-1].end
-            parts = [f"M {pL.x:.4f} {pL.y:.4f}"]
-            for arc in arcs:
-                parts.append(arc_svg(arc))
-            parts.append(f"L {pR.x:.4f} {node.sill_y:.4f}")
-            parts.append(f"L {pL.x:.4f} {node.sill_y:.4f}")
-            parts.append("Z")
-            holes.append(" ".join(parts))
+            for inst in node.rosette_instances:
+                if inst.boundary_arcs:
+                    p(root, path_svg(inst.boundary_arcs),
+                      '#444', sw=0.02, cls='convex-triangle')
 
-    def _draw_cusp_strokes(self, root, win, bw):
-        """Draw cusp foil arcs as strokes over the border plane."""
-        p = self._path
-        sw = bw * 0.5 if bw > 0 else 0.015
 
-        def draw_node(node):
-            if isinstance(node, ComposedWindow):
-                for child in node.children:
-                    draw_node(child)
-            elif isinstance(node, WindowPane):
-                for cusp_arcs in node.cutouts:
-                    for a in cusp_arcs:
-                        p(root, f"M {a.start.x:.4f} {a.start.y:.4f} {arc_svg(a, a.long_way)}",
-                          fill='none', stroke='#666', sw=sw, cls='cusp')
-
-        draw_node(win.root)
-
-    def _draw_debug_ridges(self, root, win, bw):
-        p = self._path
-        l = self._line
-        hw = win.width / 2
-        sill_y = win.height
-
-        p(root, path_svg(win.outer_arch), '#888', sw=0.008, cls='debug-outer-arch', dash='4,3')
-
-        def debug_node(node):
-            if isinstance(node, ComposedWindow):
-                for child in node.children:
-                    debug_node(child)
-            elif isinstance(node, WindowPane):
-                p(root, path_svg(node.arch), '#888', sw=0.008, cls='debug-sub-arch', dash='4,3')
-                l(root, node.x_left, node.arch[0].start.y,
-                  node.x_left, node.sill_y, stroke='#888', sw=0.008, dash='4,3')
-                l(root, node.x_right, node.arch[-1].end.y,
-                  node.x_right, node.sill_y, stroke='#888', sw=0.008, dash='4,3')
-                for cusp_arcs in node.cutouts:
-                    for a in cusp_arcs:
-                        p(root, f"M {a.start.x:.4f} {a.start.y:.4f} {arc_svg(a, a.long_way)}",
-                          '#666', sw=0.008, cls='debug-cusp', dash='2,2')
-
-        debug_node(win.root)
-        l(root, -hw, sill_y, hw, sill_y, stroke='#888', sw=0.008, dash='4,3')
 
 
 # ─── DXFRenderer (stub) ───────────────────────────────────────────────────
 
 class DXFRenderer:
-    def render(self, cycles: List[Cycle], metadata: dict, params: dict, output_path: str) -> None:
+    def render(self, win, output_path):
         raise NotImplementedError("DXFRenderer not yet implemented")
 
 
 class OpenSCADRenderer:
-    def render(self, cycles: List[Cycle], metadata: dict, params: dict, output_path: str) -> None:
+    def render(self, win, output_path):
         raise NotImplementedError("OpenSCADRenderer not yet implemented")

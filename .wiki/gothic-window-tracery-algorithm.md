@@ -1,7 +1,21 @@
+---
+title: "Procedural Generation Algorithm"
+type: "feature"
+status: "active"
+language: "default"
+source_paths:
+  - "gothic_tracery/geometry.py"
+  - "gothic_tracery/styles.py"
+  - "gothic_tracery/rosettes.py"
+  - "gothic_tracery/shapes.py"
+updated_at: "2026-07-09"
+---
+
 # Procedural Generation of Gothic Window Tracery
 
 ## Overview
-This document summarizes the algorithmic approach from "Generative Parametric Design of Gothic Window Tracery" by Sven Havemann and Dieter W. Fellner (VAST 2004). The paper presents a formalization of Gothic window construction using the Generative Modeling Language (GML).
+
+This document summarizes the algorithmic approach from "Generative Parametric Design of Gothic Window Tracery" by Sven Havemann and Dieter W. Fellner (VAST 2004) and relates it to the current Python/SVG implementation.
 
 ---
 
@@ -13,6 +27,7 @@ This document summarizes the algorithmic approach from "Generative Parametric De
 - Based on historical compass-and-ruler construction
 
 ### Pointed Arch (Fundamental Building Block)
+
 Construction based on intersection of two circles:
 - Two vertical line segments define the arch basis points: `pL` (left), `pR` (right)
 - Circle midpoints `mL`, `mR` lie on horizontal line through `pL`, `pR`
@@ -27,327 +42,195 @@ excess = r / dist(pL, pR)
 - `excess < 1.0` → four-centered arch (flatter)
 - `excess = 0.5` → round arch (extreme case)
 
+**Center assignment (critical):** Left arc uses `mR` as center, right arc uses `mL`. Swapping produces a concave arch.
+
 ---
 
-## Prototype Window Structure
+## Window Tree Assembly
 
-### High-Level Parameters
-1. **Base points**: `pL`, `pR` (arch basis)
-2. **Height**: vertical segment height of lower window part
-3. **Excess**: arch shape parameter (shared by outer and sub-arches)
-4. **Vertical offset**: distance between outer and inner arch basis points (creates space for couronnement)
-5. **Outer border thickness**
-6. **Inner border thickness**
+The current implementation uses a recursive composition tree rather than the paper's flat 8-polygon GML approach:
 
-### Components (8 polygons generated in order)
-1. **Main outer arch**
-2. **Left sub-arch**
-3. **Right sub-arch**
-4. **Central circle** (rosette container)
-5. **4 fillets** (transition regions between arches and circle)
+### build_window()
+
+```
+WindowGeometry
+  └── root: ComposedWindow
+        ├── outer_arch: List[Arc]          (from ArchShape.compute())
+        ├── children: List[WindowSpec]
+        │     └── WindowPane               (one per sub-window)
+        │           ├── arch: List[Arc]    (sub-arch)
+        │           ├── cutouts: cusps     (if n_cusps > 0)
+        │           └── sill_y
+        └── rosette_instances: List[RosetteInstance]
+              ├── arcs: foil geometry
+              └── boundary_arcs: triangle boundary
+```
+
+### Sub-window Distribution
+
+Edge-to-edge distribution (`styles.py`):
+```python
+sw_width = width / n_subwindows
+for i in range(n_subwindows):
+    x_left = -hw + i * sw_width
+    x_right = x_left + sw_width
+```
+
+- `n_subwindows=0`: single `WindowPane` with cusps (from Vermeulen thesis: "no subwindows" subtype)
+- `n_subwindows>=1`: lancets distributed edge-to-edge
 
 ---
 
 ## Rosette Construction
 
 ### Circular Rosette (Simple Circle)
+
 Find circle touching outer arch and two inner arches:
 - Locus of points equidistant to two circles = **ellipse**
-- Foci: midpoints of outer circle (`mR`) and inner circle (`mLR`)
+- Foci: obtained via `ArchShape.rosette_foci()` — for `PointedArch`: right arc center (`mL`) and left arc center (`mR` — these face inward)
 - Ellipse constant sum: `rR + rLR`
 - Rosette midpoint `mC` = intersection of this ellipse with vertical symmetry axis
-- Computed via: intersect unit circle with affinely transformed line
+- Computed via `ellipse_line_intersection()`: intersect unit circle with affinely transformed line (lines extend ±1000 units)
 
 ### Multi-Foil Rosettes (Trefoil, Quadrefoil, etc.)
-**Round foils** (Fig. 9):
+
+**Round foils**:
 ```
 n = number of foils
 α = 2π / n
 r = sin(α/2) / (1 + sin(α/2))  [in unit circle]
 ```
+
 - Tangent from center to foil circle defines arc endpoints
 - Arc rotated and copied `n` times
+- Foil arcs use **long-way** sweep for outward bulge
 
-**Pointed foils** (Fig. 10):
-- Displace midpoints `m', m''` along lines from foil center to arc endpoints
-- Displacement amount controls pointedness (relative to original radius)
-- New arcs defined by endpoints and intersection point
+**Pointed foils**:
+- Displace midpoints `m', m''` along lines from foil center to arc endpoints by `pointedness` ratio
+- New arcs defined by endpoints and intersection point of displaced circles
+- Two arcs per foil (instead of one for round)
 
-**Lying vs Standing** (Fig. 8): rotation offset of π/n
+**Lying vs Standing**: rotation offset of `-π/2` (standing) vs `-π/2 + α/2` (lying)
 
----
+### Convex Triangle Rosette
 
-## Offset Curves
+Between adjacent sub-arches — curved equilateral triangle with trefoil:
+- Three boundary arcs: each centered at one vertex, radius = side_length, short way
+- Three equal foil circles at corners, solved by **binary search** (60 iterations) for mutual tangency
+- Foil arcs use **long-way** sweep for outward scalloped boundary
+- Independent from pane cusps (don't confuse the geometry)
 
-### Uniform Border Width (current implementation)
-A single `border_width` parameter controls all borders uniformly:
-- **Interior elements** (sub-arches, rosette): inset inward from prototype positions
-- **Main arch**: outset outward (expanded) — the only element that grows outward
-- **Mullions**: each prototype centerline becomes a bar of width `2 × border_width`
+### Per-Sub-Window Layout
 
-### Two Offset Parameters (original paper)
-1. **Interior offset**: between adjacent regions
-2. **Outer offset**: ensemble to outer pointed arch
-
-### Properties
-- Offset of circular arc = circular arc (same midpoint, radius ± offset)
-- Offset of pointed arch **changes excess** but **keeps circle midpoints constant**
-- At corners: compute intersection of offset circles
-- Simple scaling insufficient for offset curves
-
-### Stable Offset (extrudestable)
-- Based on **straight line skeleton** (related to medial axis)
-- Handles self-intersections in sharp corners
-- Supports multiple simultaneous extrusions (profile = array of dx, dy, mode)
+One rosette per lancet, positioned at `(sub_mid_x, sub_tip_y * 0.5)` with radius `sub_width * 0.35`. Supports per-position config overrides.
 
 ---
 
-## Profiles (3D Appearance)
+## Pane Cusps
 
-### Profile Definition
-- 2D polygon composed of line and circle segments
-- Swept along region border curves
-- Profile plane **orthogonal to tangent** of curve
+When `n_subwindows=0`, the single pane can have cusps (circular cutouts under the arch):
 
-### Corner Handling
-- Locally symmetric: sweep continues on **bisector plane**
-- General case: follows **medial axis** of curve parts
-
-### Implementation
+**Three-cusp trefoil** (primary implementation):
+```python
+cusp_r = hw * 0.4  # radius as fraction of half-width
+d = r_arch - cusp_r  # distance from arch center to cusp center
 ```
-extrudestable operator takes array of (dx, dy, mode) triplets
-```
-- `dx`: horizontal shrink offset
-- `dy`: vertical push distance
-- `mode`: vertex types and edge sharpness
+
+- Top circle center `Ct`: on centerline at distance `d` from `mR`
+- Left/right circle centers `Cl`/`Cr`: intersection of two circles — `circle_intersection(mR, d, Ct, 2*cusp_r)`
+- Tangent points computed geometrically (not iteratively)
+- Returns 5 arcs: left circle, 3 arcs on top circle, right circle
+- All cusp arcs use **short-way** sweep (`long_way=False`)
+
+**One-cusp mode** (`n_cusps=1`): single circle centered on pane centerline.
 
 ---
 
-## GML Implementation Details
+## SVG Rendering
 
-### Language Characteristics
-- Stack-based, interpreted (like PostScript)
-- Named registers: `!q` (set), `:q` (get)
-- Functions = executable arrays `{ ... }`
-- Dictionary stack for name lookup (style system)
+The `SVGRenderer` walks the `ComposedWindow`/`WindowPane` tree:
 
-### Key Operators
-| Operator | Purpose |
-|----------|---------|
-| `intersect_circles` | Circle-circle intersection |
-| `intersect_line_ellipse` | Line-ellipse intersection (rosette center) |
-| `line_2pt` | Compute midpoint from two points and excess |
-| `move_2pt` | Move point toward another by distance |
-| `circleseg` | Polygonize circular arc |
-| `poly2doubleface` | Create double-sided face from polygon |
-| `extrude` / `extrudestable` | Sweep profile along face |
-| `killFmakeRH` | Make ring hole (Euler operator) |
-| `mate` | Halfedge navigation |
-
-### Pointed Arch Function (compute-arcs)
 ```
-{ !nrml !offset !excess !pR !pL
-  :pR :pL :excess line_2pt !mR
-  :pL :pR :excess line_2pt !mL
-  :pR :mR dist :offset sub !r
-  :mL :r :mR :r :nrml intersect_circles pop !q
-  [ :q :mL :pL ]
-  [ :pR :pL :offset move_2pt :mR :q ]
-} /compute-arcs exch def
+_render_thin()
+  └── _draw_node_thin(root, node, win)
+        ├── ComposedWindow: draw outer arch, rosette foils, convex triangle boundary,
+        │   recurse into children, draw mullions between siblings
+        └── WindowPane: draw sub-arch, draw cusp arcs
 ```
 
-### Mesh Creation
-```
-nrml 4 1 circleseg exch
-nrml 4 1 circleseg arrayappend
-[ bL dup bR dup ] arrayappend
-5 poly2doubleface (0.0,1.0,5) extrude
-```
-- Mode 5: sharp edges, crease vertices, single corner from repeated points
-- Combined BRep (CBRep): edges have sharp/smooth flags
-- Sharp faces = polygonal or BSpline borders
-- Smooth faces = Catmull-Clark subdivision surfaces
+**Arc sweep in SVG** (`arc_svg()`):
+- Computes CW angular span from start/end angles
+- `long_way=True` → large-arc flag = 1 (if span ≤ π) or 0 (if span > π), sweep-flag = 1
+- `long_way=False` → large-arc flag = 0 (if span ≤ π) or 1 (if span > π), sweep-flag = 1
 
-### Window in Wall
-- Negative extrusion creates inverted arch (backface CW)
-- `killFmakeRH` makes backface a ring of wall front face
-- Ring trims hole in wall face
+**ViewBox** computed from actual geometry bounding box with margin, no coordinate shifting.
 
 ---
 
-## Style System
+## Style System (Paper vs Implementation)
 
-### gothic-window
-Generates 8 polygons on stack (fixed order):
-1. Main arch
-2. Left sub-arch
-3. Right sub-arch
-4. Circle
-5-8. Four fillets
+### Paper (GML)
+- `gothic-window` generates 8 polygons on stack: main arch, 2 sub-arches, circle, 4 fillets
+- `gothic-window-style` wraps with 4 style functions: `style-arch`, `style-circle`, `style-sub-arch`, `style-fillet`
+- Dictionary stack for name lookup → recursive styles
+- Profiles via `extrudestable` operator (straight line skeleton)
 
-### gothic-window-style
-```
-{ !eBack !eWall
-  gothic-window
-  style-arch !eArch
-  :eWall
-  style-circle
-  :eArch :eBack
-  2 { :eArch :eBack style-sub-arch } repeat
-  4 { :eArch :eBack style-fillet } repeat
-} /gothic-window-styles exch def
-```
-
-### Style Dictionary
-Each style defines 4 functions:
-- `style-arch`: inserts main arch into wall, returns halfedge
-- `style-circle`: inserts rosette into main arch face
-- `style-sub-arch`: inserts sub-arches
-- `style-fillet`: inserts fillets
-
-**Usage:**
-```
-My-Simple-Style begin
-  (-1,0,2) (1,0,2) 4.0 1.25 (0,-1,0) 0.2 0.1 0.05 gothic-window-style
-end
-```
-
-### Recursive Styles
-Sub-arches can use same style as outer arch → recursive refinement
-Example: 3-level recursion in Fig. 20h
+### Implementation (Python)
+- No fillet geometry (handled implicitly by evenodd fill in old graph.py pipeline)
+- No 3D profiles or extrusion
+- Recursive style system replaced by direct tree composition
+- Parameters passed as flat dicts, not stack-based
 
 ---
 
-## Complete Parameter Summary
+## Parameters
 
 ### Window Geometry
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `pL`, `pR` | 3D points | Arch basis points |
-| `height` | float | Lower vertical segment height |
-| `excess` | float | Arch shape (1.0 = equilateral) |
-| `normal` | 3D vector | Construction plane normal |
-| `subOffset` | float | Vertical offset of sub-arches |
-| `outerBorder` | float | Offset from outer arch |
-| `innerBorder` | float | Interior offset between regions |
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `width` | float | 4.0 | Window width |
+| `height` | float | 6.0 | Arch base to sill |
+| `excess` | float | 1.0 | Arch shape (1.0 = equilateral) |
+| `n_subwindows` | int | 2 | Lancets (0 = single pane with cusps) |
+| `n_cusps` | int | 3 | Cusps per leaf pane (0 = none) |
 
 ### Rosette Parameters
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `numFoils` | int | Number of foils (3, 4, 5, 6...) |
-| `foilType` | enum | round / pointed |
-| `orientation` | enum | lying / standing |
-| `pointedness` | float | Displacement ratio for pointed foils |
 
-### Profile Parameters
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `profile` | array | Array of (dx, dy, mode) triplets |
-| `wallThickness` | float | Extrusion depth |
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `n_foils` | int | 3 | Foils (3, 4, 5, 6...) |
+| `foil_type` | str | 'round' | 'round' / 'pointed' |
+| `orientation` | str | 'standing' | 'standing' / 'lying' |
+| `pointedness` | float | 1.15 | Displacement ratio for pointed foils |
+| `rosette_type` | str | 'circle' | 'circle' / 'triangle' |
 
 ---
 
-## Implementation Roadmap
+## Generated Examples (8 CLI configs)
 
-### Phase 1: Core Geometry
-1. [x] Pointed arch construction (circle intersection)
-2. [x] Ellipse-line intersection (rosette center)
-3. [x] Multi-foil rosette generation (round + pointed)
-4. [ ] Offset curve computation (with straight line skeleton)
+| File | Sub-windows | Rosette | Feature |
+|---|---|---|---|
+| `gothic_window_simple.svg` | 2 | none | Fig 5a style |
+| `gothic_window_trefoil.svg` | 2 | 3 round standing | Classic trefoil |
+| `gothic_window_quadrefoil.svg` | 2 | 4 round standing | Quadrefoil |
+| `gothic_window_lying_quadrefoil.svg` | 2 | 4 round lying | Rotated quadrefoil |
+| `gothic_window_triple_lancet.svg` | 3 | none | 3 lancets |
+| `gothic_window_quad_lancet.svg` | 4 | none | 4 lancets |
+| `gothic_window_pane_trefoil.svg` | 0 | none | Single pane, 3 cusps |
+| `gothic_window_convex_triangle.svg` | 2 | triangle | Convex triangle trefoil |
 
-### Phase 2: Window Assembly
-1. [x] Prototype window polygon generation (8 regions)
-2. [ ] Profile sweeping (extrudestable)
-3. [ ] Combined BRep mesh with sharp/smooth edges
-4. [ ] Ring/hole creation for wall insertion
+---
 
-### Phase 3: Style System
-1. [ ] Style dictionary mechanism
-2. [ ] 4 style functions (arch, circle, sub-arch, fillet)
-3. [ ] Recursive style application
+## Code Size Reference
 
-### Phase 4: Advanced Features
-1. [ ] Parameter validation
-2. [ ] Interactive parameter exploration
-3. [ ] Export to standard mesh formats (OBJ, STL)
-4. [ ] Reconstruction from reference images
+- Complete GML code for paper's examples: **~27 KB**
+- Python SVG implementation: **~900 lines** across 9 modules
+- Most complex window: < 1 second on modern hardware
 
 ---
 
 ## References
+
 - Havemann, S., Fellner, D.W. (2004). *Generative Parametric Design of Gothic Window Tracery*. VAST 2004.
-- GML Homepage: http://www.generative-modeling.org
-- Combined BRep: Havemann, Fellner (2002). *A versatile 3D model representation for cultural reconstruction*.
-- Straight line skeleton: Eppstein, Erickson (1999). *Raising roofs, crashing cycles, and playing pool*.
-
----
-
-## SVG Implementation (Python)
-
-A Python SVG generator implements the core 2D geometry from the paper, refactored into a modular package.
-
-### Files
-- `gothic_tracery/` — Package (10 modules, ~1000 lines total)
-- `gothic_window_*.svg` — Generated SVG outputs (13 variants)
-
-### Architecture
-```
-styles.py (assembly)
-  → geometry.py / shapes.py (arch geometry)
-  → rosettes.py (foil generation)
-  → types.py (data model)
-  → graph.py (PlanarGraph hole engine)
-  → renderers.py (SVG output)
-```
-
-See `.wiki/concepts/three-layer-architecture.md` for the full breakdown.
-
-### Key Implementation Details
-
-Geometry primitives in `gothic_tracery/geometry.py`:
-
-**Pointed Arch** — now via `PointedArch` in `gothic_tracery/shapes.py`:
-- Midpoint offset: `d = (excess - 1) * span`
-- Left arc uses `mR` as center, right arc uses `mL` as center
-- Returns `List[Arc]` (not tuple) to support compound shapes like OgeeArch (4 arcs)
-
-**Rosette Center** (`ellipse_line_intersection`):
-- Ellipse foci at outer arch right arc center and rightmost sub-arch left arc center
-- These are the arcs that face the center of the window
-- Constant sum: `rR + rLR`
-- Intersect vertical symmetry axis, pick higher (lower y) point
-- Vertical line must extend ±1000 units beyond ellipse center
-
-**Multi-Foil Rosettes** — via `MultiFoilRosette` in `gothic_tracery/rosettes.py`:
-- Round foils: `r_foil = sin(α/2) / (1 + sin(α/2)) * radius`
-- Pointed foils: displace midpoints by `pointedness` ratio
-- Lying vs standing: different rotation offsets
-
-**SVG Rendering** — `SVGRenderer` in `gothic_tracery/renderers.py`:
-- Thin mode (bw=0): stroke-only output
-- Thick mode (bw>0): single `<path>` with `fill-rule="evenodd"` — outer boundary minus glass holes
-- Sweep direction computed dynamically from CW angular span
-- ViewBox from actual bounding box: `min_x = -hw - margin`, `min_y = tip_y - margin`
-
-### Generated Examples
-| File | Sub-windows | Arch | Rosette | Feature |
-|------|-------------|------|---------|---------|
-| `gothic_window_simple.svg` | 2 | Pointed | none | Fig 5a style |
-| `gothic_window_trefoil.svg` | 2 | Pointed | 3 round standing | Classic trefoil |
-| `gothic_window_quadrefoil.svg` | 2 | Pointed | 4 round standing | Quadrefoil |
-| `gothic_window_lying_quadrefoil.svg` | 2 | Pointed | 4 round lying | Rotated quadrefoil |
-| `gothic_window_thick_*.svg` | 2 | Pointed | varies | With border_width=0.12 |
-| `gothic_window_ogee_trefoil.svg` | 2 | Ogee | 3 round | Ogee arch variant |
-| `gothic_window_triple_lancet.svg` | 3 | Pointed | none | 3 sub-windows |
-| `gothic_window_quad_lancet.svg` | 4 | Pointed | none | 4 sub-windows |
-| `gothic_window_thick_triple_trefoil.svg` | 3 | Pointed | 3 per sub-window | Per-sub-window rosettes |
-
-### Running
-```bash
-python3 -m gothic_tracery.cli
-```
-
-## Code Size Reference
-- Complete GML code for all examples, styles, and library: **~27 KB**
-- Most complex window (3-level recursion): **< 2 seconds** on modern hardware
-- Python SVG implementation: **~1000 lines** across 10 modules
+- Vermeulen, R.V. (2021). *Procedural generation of man-made objects*. Master's thesis, Utrecht University. (Source of the single-pane cusp concept)

@@ -14,13 +14,12 @@ from .geometry import Point, Arc
 
 @dataclass
 class RosetteInstance:
-    """A single rosette placed in the window — carries decorative foil
-    arcs and the hole boundary for the border-plane evenodd path."""
+    """A single rosette placed in the window — carries decorative foil arcs."""
     center: Point
     radius: float
-    arcs: List[Arc]
-    hole_curves: 'List["Curve"]'  # forward ref; Curve is in graph.py
+    arcs: List[Arc]               # interior decorative foil arcs
     tag: str
+    boundary_arcs: List[Arc] = field(default_factory=list)  # convex triangle boundary (3 arcs)
 
 
 @dataclass
@@ -29,7 +28,6 @@ class WindowPane:
     x_left: float
     x_right: float
     arch: List[Arc]          # pointed arch from base-left to base-right through tip
-    arch_outer: List[Arc]    # offset version for border
     cutouts: List[List[Arc]]  # each element is a closed cusp/foil shape
     sill_y: float
 
@@ -40,10 +38,8 @@ class ComposedWindow:
     x_left: float
     x_right: float
     outer_arch: List[Arc]
-    outer_arch_outer: List[Arc]
     children: List[Union[ComposedWindow, WindowPane]]
     rosette_instances: List[RosetteInstance]
-    sub_base: float           # y where sub-window verticals start
 
 
 WindowSpec = Union[ComposedWindow, WindowPane]
@@ -51,21 +47,13 @@ WindowSpec = Union[ComposedWindow, WindowPane]
 
 @dataclass
 class WindowGeometry:
-    """Complete description of a Gothic window's structural geometry.
-
-    Produced by build_window() and consumed by the graph engine and
-    renderers.  The root field holds the recursive composition tree;
-    the flat convenience fields are kept for backward compatibility.
-    """
+    """Complete description of a Gothic window's structural geometry."""
     width: float
     height: float
-    border_width: float
     root: ComposedWindow
 
     # Convenience — kept for backward-compatible access
-    sub_base: float
     outer_arch: List[Arc]
-    outer_arch_outer: List[Arc]
     circle_center: Point
     circle_radius: float
     rosette: List[Arc]

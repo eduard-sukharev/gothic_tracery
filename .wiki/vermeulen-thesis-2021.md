@@ -1,3 +1,13 @@
+---
+title: "Vermeulen Thesis 2021 — Module-Based PCG"
+type: "reference"
+status: "active"
+language: "default"
+source_paths:
+  - "thesis_Procedural_generation_of_man-made_objects.pdf"
+updated_at: "2026-07-09"
+---
+
 # Procedural Generation of Man-Made Objects: Gothic Window Traceries
 
 ## Overview

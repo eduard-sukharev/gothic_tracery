@@ -62,24 +62,7 @@ def pointed_arch(pL: Point, pR: Point, excess: float) -> Tuple[Arc, Arc]:
     return Arc(pL, mR, tip), Arc(tip, mL, pR)
 
 
-def offset_pointed_arch(pL: Point, pR: Point, excess: float, offset: float) -> Tuple[Arc, Arc]:
-    """
-    Offset a pointed arch by offset amount.
-    Positive offset = inward (smaller radius, base points move toward center).
-    Negative offset = outward (larger radius, base points move away from center).
-    Keeps circle centers (mL, mR) constant, changes radius by -offset.
-    """
-    span = pL.dist(pR)
-    r = excess * span
-    d = (excess - 1.0) * span
-    mL = Point(pL.x - d, pL.y)
-    mR = Point(pR.x + d, pR.y)
-    r_new = r - offset
-    q1, q2 = circle_intersection(mL, r_new, mR, r_new)
-    tip = q1 if q1.y < q2.y else q2
-    pL_new = Point(pL.x + offset, pL.y)
-    pR_new = Point(pR.x - offset, pR.y)
-    return Arc(pL_new, mR, tip), Arc(tip, mL, pR_new)
+
 
 
 def ellipse_line_intersection(f1: Point, f2: Point, sum_dist: float,
@@ -257,6 +240,123 @@ def generate_pane_cusps(arch_arcs: List[Arc], left_x: float, right_x: float,
         [Arc(T_tr, Ct, T_RC, long_way=False)],       # top circle
         [Arc(T_RC, Cr, R_arch, long_way=False)],     # right circle
     ]
+
+
+def convex_triangle_rosette(
+    mt: Point,
+    pt_left: Point,
+    pt_right: Point,
+    side_length: float,
+) -> Tuple[List[Arc], List[Arc], Point, float]:
+    """
+    Convex triangle rosette for the core equilateral triangle.
+
+    Three vertices (mt, pt_left, pt_right) form an equilateral triangle
+    with the given side_length.  Three boundary arcs, each centered at one
+    vertex with radius = side_length (short way), form a curved triangle
+    that bulges outward.
+
+    Inside, three equal circles (trefoil) are inscribed at each corner —
+    each tangent to the two boundary arcs meeting there and to the other
+    two circles.  The visible foil arcs (long way around each circle) form
+    a scalloped trefoil boundary.
+
+    Returns (boundary_arcs, foil_arcs, centroid, radius).
+    """
+    cx = (pt_left.x + pt_right.x) / 2.0
+
+    # ── Three boundary arcs: each centered at one vertex, radius = side_length ──
+    # Arc start→end, center, short way (long_way=False).
+    boundaries = [
+        Arc(pt_left, mt, pt_right, long_way=False),   # bottom: center=mt
+        Arc(pt_right, pt_left, mt, long_way=False),    # left: center=pt_left
+        Arc(mt, pt_right, pt_left, long_way=False),    # right: center=pt_right
+    ]
+
+    # ── Three equal foil circles (binary search) ──────────────────────────
+    # Each foil centre is at distance (side_length - r) from two vertices.
+    # Top circle Ct on centreline; left/right Cl/Cr symmetric.
+    # Solve r via binary search on f(r) = dist(Ct(r), Cl(r)) - 2r.
+
+    def _compute_Ct(r):
+        d = side_length - r
+        dy_sq = d * d - pt_left.x * pt_left.x
+        if dy_sq <= 0:
+            return None
+        return Point(cx, pt_left.y - math.sqrt(dy_sq))
+
+    def _compute_Cl(r, Ct):
+        d = side_length - r
+        i1, i2 = circle_intersection(pt_right, d, mt, d)
+        if abs(i1.x) < 1e-12 and abs(i1.y) < 1e-12:
+            return None
+        if i1.x < cx:
+            return i1
+        elif i2.x < cx:
+            return i2
+        return i1
+
+    epsilon = 1e-12
+    lo, hi = epsilon, side_length * 0.49
+
+    best_r = epsilon
+    best_d = None
+    best_Ct = None
+    best_Cl = None
+
+    for _ in range(60):
+        mid = (lo + hi) / 2.0
+        Ct = _compute_Ct(mid)
+        if Ct is None:
+            hi = mid
+            continue
+        Cl = _compute_Cl(mid, Ct)
+        if Cl is None:
+            hi = mid
+            continue
+        d_actual = Ct.dist(Cl)
+        target = 2.0 * mid
+        if best_Ct is None or abs(d_actual - target) < abs(best_d):
+            best_r = mid
+            best_d = d_actual - target
+            best_Ct = Ct
+            best_Cl = Cl
+        if d_actual > target:
+            lo = mid  # circles too far apart, grow them
+        else:
+            hi = mid  # circles too close, shrink them
+
+    r = best_r
+    Ct = best_Ct
+    Cl = best_Cl
+    if Cl is None:
+        return boundaries, [], Point(0.0, 0.0), 0.01
+
+    Cr = Point(2.0 * cx - Cl.x, Cl.y)
+
+    # ── Tangent / contact points ────────────────────────────────────────
+    def _tpt(c1, c2):
+        d = c1.dist(c2)
+        if d < 1e-12:
+            return Point(c1.x + r, c1.y)
+        return Point(c1.x + r * (c2.x - c1.x) / d,
+                     c1.y + r * (c2.y - c1.y) / d)
+
+    T_LC = _tpt(Ct, Cl)
+    T_TR = _tpt(Ct, Cr)
+    T_LR = _tpt(Cl, Cr)
+
+    # ── Foil arcs (long way = outward bulge toward triangle corners) ────
+    foils = [
+        Arc(T_LC, Ct, T_TR, long_way=True),
+        Arc(T_TR, Cr, T_LR, long_way=True),
+        Arc(T_LR, Cl, T_LC, long_way=True),
+    ]
+
+    center = Point(0.0, (mt.y + pt_left.y + pt_right.y) / 3.0)
+    radius = max(0.01, r * 1.5)
+
+    return boundaries, foils, center, radius
 
 
 def multi_foil_rosette(center: Point, radius: float, n: int,

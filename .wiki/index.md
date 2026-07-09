@@ -3,15 +3,15 @@ title: "Gothic Window Tracery — Wiki"
 type: "index"
 status: "active"
 language: "default"
-last_commit: "b054ec397e3d39d00c1da66dde98a4abbcf6c00d"
-updated_at: "2026-07-07"
+last_commit: "52874ca95b15cedd2a1afc031d9b3cf4c8199232"
+updated_at: "2026-07-09"
 ---
 
 # Gothic Window Tracery
 
 ## What is this?
 
-A Python SVG generator that produces Gothic window tracery — the stone arch-and-rosette patterns found in medieval cathedrals. Based on the 2004 paper by Havemann & Fellner, refactored into a modular three-layer architecture (geometry → graph → renderer) with swappable arch shapes (pointed, ogee), variable sub-window counts, and a strategy-based rosette system.
+A Python SVG generator that produces Gothic window tracery — the stone arch-and-rosette patterns found in medieval cathedrals. Based on the 2004 paper by Havemann & Fellner, implemented as a two-layer architecture (geometry tree → SVG renderer) with `ComposedWindow`/`WindowPane` recursive composition, swappable arch shapes (pointed), strategy-based rosette system (multi-foil, convex triangle), and pane cusps.
 
 ## Get started
 
@@ -19,12 +19,12 @@ A Python SVG generator that produces Gothic window tracery — the stone arch-an
 python3 -m gothic_tracery.cli
 ```
 
-Generates 13 SVG files in the repo root. No dependencies beyond stdlib.
+Generates 8 SVG files in the repo root. No dependencies beyond stdlib.
 
 **First files to read:**
-- `gothic_tracery/cli.py` — entry point wiring style → graph → renderer for all configs
-- `gothic_tracery/styles.py` — `build_window()` and `GothicStyle.generate_ridges()`, the assembly layer
-- `gothic_tracery/types.py` — `WindowGeometry`, `SubWindowSpec` data model
+- `gothic_tracery/cli.py` — entry point wiring style → renderer for 8 configs
+- `gothic_tracery/styles.py` — `build_window()`, the recursive tree assembly layer
+- `gothic_tracery/types.py` — `WindowGeometry`, `ComposedWindow`, `WindowPane` data model
 - `AGENTS.md` — parameter reference, arc sweep rules, common mistakes
 
 **Safe first change:** Tweak `width`, `height`, or `excess` in one of the config dicts inside `cli.py`.
@@ -33,14 +33,13 @@ Generates 13 SVG files in the repo root. No dependencies beyond stdlib.
 
 ## Why does it exist?
 
-To explore the generative parametric design of Gothic window tracery (Havemann & Fellner 2004), implemented as a minimal Python/SVG proof-of-concept. Refactored from a 360-line monolith into a modular framework to support shape variation (ogee arches), variable geometry (n sub-windows), and future backends (OpenSCAD, DXF).
+To explore the generative parametric design of Gothic window tracery (Havemann & Fellner 2004), implemented as a minimal Python/SVG proof-of-concept. Refactored from a 360-line monolith into a modular framework using recursive tree composition, supporting variable geometry (n sub-windows, single-pane cusp mode), multi-foil and convex triangle rosettes, and future backends (OpenSCAD, DXF).
 
 ## What happens when I run it?
 
-1. `GothicStyle.generate_ridges()` calls `build_window()` to compute geometry: outer arch, n sub-windows, rosette instances
-2. `PlanarGraph.solve()` produces glass hole boundary cycles from the geometry (skipped in thin mode)
-3. `SVGRenderer.render()` writes an SVG — thin mode (stroke-only) or thick mode (evenodd border plane with stone fillets)
-4. 13 SVG files written to the repo root
+1. `build_window()` in `styles.py` computes geometry recursively: outer arch, n sub-windows (or single pane with cusps), rosette instances → `WindowGeometry` with `ComposedWindow` root
+2. `SVGRenderer.render()` walks the `ComposedWindow`/`WindowPane` tree and emits SVG paths — outer arch, sub-arches, mullions, cusps, rosette foils, sill
+3. 8 SVG files written to the repo root
 
 ## Where is data saved?
 
@@ -48,31 +47,30 @@ SVG files are written to the repo root directory. No other files are created or 
 
 ## Important moving parts
 
-- **`gothic_tracery/` package** — 10 modules organized in three layers:
-  - **Geometry** (`geometry.py`, `shapes.py`, `rosettes.py`, `types.py`): pure math and strategy objects
-  - **Graph** (`graph.py`): `PlanarGraph` engine producing glass-hole cycles from ridges
-  - **Renderers** (`renderers.py`): `SVGRenderer` (thin stroke + thick evenodd), DXF/OpenSCAD stubs
-  - **Assembly** (`styles.py`, `cli.py`): wires geometry → graph → renderer
+- **`gothic_tracery/` package** — 9 modules organized in two layers:
+  - **Geometry** (`geometry.py`, `shapes.py`, `rosettes.py`, `types.py`): pure math and strategy objects. Produces a recursive `ComposedWindow`/`WindowPane` tree.
+  - **Renderers** (`renderers.py`): `SVGRenderer` walks the tree, SVG output. DXF/OpenSCAD stubs.
+  - **Assembly** (`styles.py`, `cli.py`): wires geometry → renderer
 
-Detailed breakdown at `concepts/three-layer-architecture.md`.
+Detailed breakdown at `concepts/two-layer-architecture.md`.
 
 ## What should I avoid breaking?
 
 - **Center assignment**: In `PointedArch`, left arc center = `mR`, right arc center = `mL`. Swapping produces a concave arch.
 - **`Arc.radius()` fallback**: When `center == start` (equilateral, excess=1.0), falls back to `center.dist(end)`. Removing breaks equilateral arches.
 - **Ellipse intersection line length**: Vertical line must extend ±1000 units beyond ellipse center. Clamping produces no intersection.
-- **Sweep direction**: Structural arcs use short way (dynamic sweep). Foil arcs use long way (`long_way=True`). Mixing produces inverted cusps.
+- **Sweep direction**: Structural arcs use short way (dynamic sweep). Foil arcs use long way (`long_way=True`). Cusp arcs use short way (`long_way=False`). Mixing produces inverted geometry.
 - **Rosette ellipse foci**: Must use the arcs that face the center — outer arch right arc and rightmost sub-arch left arc.
-- **Mullion positions**: Sub-window vertical segments must use same `sub_width` as `build_window`. Renderer reads `window['sub_width']`.
+- **Convex vs cusp rosettes**: `ConvexTriangleRosette` solves foil radius via binary search; `generate_pane_cusps` uses exact geometry. Don't conflate them.
+- **graph.py**: Was deleted. The old PlanarGraph engine is gone — renderer walks the tree directly. See git history.
 
 ## Where do I look first?
 
-- [[three-layer-architecture]] — overview of the system architecture
-- [[window-geometry]] — WindowGeometry, SubWindowSpec data model
-- [[planar-graph]] — PlanarGraph, Ridge, Curve, Cycle
-- [[arch-shapes]] — PointedArch, OgeeArch strategy
-- [[rosette-strategy]] — MultiFoilRosette, rosette layout strategies
-- [[rendering]] — thin vs thick rendering, evenodd border plane
+- [[two-layer-architecture]] — overview of the system architecture
+- [[window-geometry]] — WindowGeometry, ComposedWindow, WindowPane data model
+- [[arch-shapes]] — PointedArch strategy
+- [[rosette-strategy]] — MultiFoilRosette, ConvexTriangleRosette, layout strategies
+- [[rendering]] — tree-walking SVG renderer
 - [[gothic-window-tracery-algorithm]] — the paper's algorithm in detail
 - [[coordinate-system]] — coordinate conventions and arc sweep rules
 - [[pointed-arch-center-swap]] — notable bug fix: swapped centers
@@ -80,3 +78,4 @@ Detailed breakdown at `concepts/three-layer-architecture.md`.
 - [[sub-window-edge-distribution]] — edge-to-edge distribution
 - [[svg-viewbox-cropping]] — viewBox computation fix
 - [[vermeulen-thesis-2021]] — alternative module-based PCG approach
+- [[havemann-fellner-2004]] — full paper text

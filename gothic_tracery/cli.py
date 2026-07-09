@@ -1,81 +1,143 @@
 #!/usr/bin/env python3
 """
 CLI entry point for Gothic Window Tracery generation.
+
+Run with no arguments for a single random window.
+Specify any subset of parameters to control; the rest are randomized.
+
+Examples:
+    python -m gothic_tracery.cli
+    python -m gothic_tracery.cli --rosette-type circle --n-foils 4
+    python -m gothic_tracery.cli --n-subwindows 2 --rosette-type triangle
+    python -m gothic_tracery.cli --count 5 --seed 42
 """
 
-from .styles import GothicStyle
+import argparse
+import random
+import sys
+
+from .styles import resolve_window_params, build_window
 from .renderers import SVGRenderer
-from .graph import PlanarGraph
-from .shapes import PointedArch, ArchShape
-from .rosettes import MultiFoilRosette, CentralRosetteLayout, PerSubWindowLayout
+
+
+# ── Filename generation ───────────────────────────────────────────────
+
+def _make_filename(params, index=None):
+    n_label = params['user_subwindows']
+    base = f"gothic_window_n{n_label}"
+
+    rtype = params['rosette_type']
+    n_foils = params['n_foils']
+
+    if n_foils > 0 and params['n_subwindows'] > 0:
+        if rtype == 'triangle':
+            base += "_triangle"
+        else:
+            base += f"_{rtype}_f{n_foils}"
+
+    if index is not None:
+        base += f"_{index:03d}"
+    return base + ".svg"
+
+
+def _describe(params):
+    n_foils = params['n_foils']
+    n_subwindows = params['n_subwindows']
+    user = params['user_subwindows']
+    rtype = params['rosette_type']
+
+    label = "1 pane" if user == 1 else f"{user} lancets"
+    rosette_label = (
+        "no rosette"
+        if n_foils == 0 or n_subwindows == 0
+        else f"{rtype} ({n_foils} foils)" if rtype == 'circle'
+        else f"{rtype}"
+    )
+    return f"  [{label}, {rosette_label}]"
+
+
+# ── CLI ───────────────────────────────────────────────────────────────
+
+def create_parser():
+    parser = argparse.ArgumentParser(
+        description="Generate Gothic window tracery SVGs with parametric control.",
+    )
+    parser.add_argument('-r', '--rosette-type', choices=['circle', 'triangle'],
+                        help='Rosette style (default: random)')
+    parser.add_argument('-f', '--n-foils', type=int,
+                        help='Foil count: 3, 4, 6, or 8 (circle); fixed 3 (triangle)')
+    parser.add_argument('-s', '--n-subwindows', type=int,
+                        help='Lancets: 1 (single pane), 3, or any even number')
+    parser.add_argument('--n-cusps', type=int,
+                        help='Cusps per pane (default: 3; 0 = none)')
+    parser.add_argument('-o', '--output',
+                        help='Output SVG filename (default: auto-generated)')
+    parser.add_argument('-c', '--count', type=int, default=1,
+                        help='Number of windows to generate (default: 1)')
+    parser.add_argument('--seed', type=int,
+                        help='Random seed for reproducibility')
+    parser.add_argument('--no-rosette', action='store_true',
+                        help='Suppress rosette entirely')
+    parser.add_argument('--width', type=float, default=4.0)
+    parser.add_argument('--height', type=float, default=6.0)
+    parser.add_argument('--excess', type=float, default=1.0)
+    parser.add_argument('--foil-type', choices=['round', 'pointed'], default='round')
+    parser.add_argument('--pointedness', type=float, default=1.15)
+    parser.add_argument('--orientation', choices=['standing', 'lying'], default='standing')
+    return parser
 
 
 def main():
-    configs = [
-        ("gothic_window_simple.svg",
-         dict(width=4.0, height=6.0, excess=1.0, sub_offset=0.0,
-              n_foils=0)),
-        ("gothic_window_trefoil.svg",
-         dict(width=4.0, height=6.0, excess=1.0, sub_offset=0.0,
-              n_foils=3, foil_type='round', orientation='standing')),
-        ("gothic_window_quadrefoil.svg",
-         dict(width=4.0, height=6.0, excess=1.0, sub_offset=0.0,
-              n_foils=4, foil_type='round', orientation='standing')),
-        ("gothic_window_lying_quadrefoil.svg",
-         dict(width=4.0, height=6.0, excess=1.0, sub_offset=0.0,
-              n_foils=4, foil_type='round', orientation='lying')),
-        # With uniform border width
-        ("gothic_window_thick_simple.svg",
-         dict(width=4.0, height=6.0, excess=1.0, sub_offset=0.5,
-              n_foils=0, border_width=0.12)),
-        ("gothic_window_thick_trefoil.svg",
-         dict(width=4.0, height=6.0, excess=1.0, sub_offset=0.5,
-              n_foils=3, foil_type='round', orientation='standing',
-              border_width=0.12)),
-        ("gothic_window_thick_quadrefoil.svg",
-         dict(width=4.0, height=6.0, excess=1.0, sub_offset=0.5,
-              n_foils=4, foil_type='round', orientation='standing',
-              border_width=0.12)),
-        ("gothic_window_thick_lying_quadrefoil.svg",
-         dict(width=4.0, height=6.0, excess=1.0, sub_offset=0.5,
-              n_foils=4, foil_type='round', orientation='lying',
-              border_width=0.12)),
-        # Variable sub-window examples
-        ("gothic_window_triple_lancet.svg",
-         dict(width=4.0, height=6.0, excess=1.0, sub_offset=0.0,
-              n_subwindows=3, n_foils=0)),
-        ("gothic_window_quad_lancet.svg",
-         dict(width=4.0, height=6.0, excess=1.0, sub_offset=0.0,
-              n_subwindows=4, n_foils=0)),
-        # Multi-rosette: per-sub-window trefoils
-        ("gothic_window_thick_triple_trefoil.svg",
-         dict(width=4.0, height=6.0, excess=1.0, sub_offset=0.5,
-              n_subwindows=3, border_width=0.12,
-              rosette_generator=MultiFoilRosette(3, 'round', 1.15, 'standing'),
-              rosette_layout=PerSubWindowLayout())),
-        # Single pane with trefoil cusps (n_subwindows = 0)
-        ("gothic_window_pane_trefoil.svg",
-         dict(width=1.8, height=4.0, excess=1.0, sub_offset=0.0,
-              n_subwindows=0, n_foils=0, n_cusps=3)),
-        ("gothic_window_pane_thick_trefoil.svg",
-         dict(width=1.8, height=4.0, excess=1.0, sub_offset=0.0,
-              n_subwindows=0, n_foils=0, n_cusps=3, border_width=0.10)),
-    ]
+    parser = create_parser()
+    args = parser.parse_args()
 
-    style = GothicStyle()
+    # ── Validate count ───────────────────────────────────────────────
+    if args.count < 1:
+        print(f"Error: --count must be >= 1 (got {args.count}).",
+              file=sys.stderr)
+        sys.exit(1)
+
+    if args.seed is not None:
+        random.seed(args.seed)
+
+    if args.output and args.count > 1:
+        print("Warning: --output ignored when --count > 1; "
+              "using auto-generated filenames.", file=sys.stderr)
+
     renderer = SVGRenderer()
-    graph = PlanarGraph()
 
-    for fname, kw in configs:
-        print(f"Generating {fname} ...")
-        ridges, metadata = style.generate_ridges(kw)
+    for i in range(args.count):
+        try:
+            kw = resolve_window_params(
+                rosette_type=args.rosette_type,
+                n_foils=args.n_foils,
+                n_subwindows=args.n_subwindows,
+                no_rosette=args.no_rosette,
+                width=args.width,
+                height=args.height,
+                excess=args.excess,
+                foil_type=args.foil_type,
+                pointedness=args.pointedness,
+                orientation=args.orientation,
+                n_cusps=args.n_cusps if args.n_cusps is not None else 3,
+                randomize_missing=True,
+                rng=random,
+            )
+        except ValueError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            sys.exit(1)
 
-        if kw.get('border_width', 0) > 0:
-            cycles = graph.solve(metadata, kw)
+        if args.count == 1 and args.output:
+            fname = args.output
         else:
-            cycles = []
+            fname = _make_filename(kw, index=i if args.count > 1 else None)
 
-        renderer.render(cycles, metadata, kw, fname)
+        print(f"Generating {fname} ...")
+        print(_describe(kw))
+
+        del kw['user_subwindows']
+        win = build_window(**kw)
+        renderer.render(win, fname)
 
     print("\nDone.")
 

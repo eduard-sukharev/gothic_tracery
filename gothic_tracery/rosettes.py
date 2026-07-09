@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from typing import List
 
 from .geometry import Point, Arc, ellipse_line_intersection, multi_foil_rosette
-from .graph import Curve
 from .types import RosetteInstance
 
 
@@ -34,16 +33,11 @@ class MultiFoilRosette(RosetteGenerator):
         self.orientation = orientation
 
     def generate(self, center: Point, radius: float,
-                 tag: str = '', **params) -> RosetteInstance:
+                  tag: str = '', **params) -> RosetteInstance:
         arcs = multi_foil_rosette(center, radius,
-                                   self.n_foils, self.foil_type,
-                                   self.pointedness, self.orientation)
-        r_inner = max(0.01, radius)
-        top = Curve(Point(center.x, center.y - r_inner),
-                    Point(center.x, center.y + r_inner), center)
-        bot = Curve(Point(center.x, center.y + r_inner),
-                    Point(center.x, center.y - r_inner), center)
-        return RosetteInstance(center, radius, arcs, [top, bot], tag)
+                                    self.n_foils, self.foil_type,
+                                    self.pointedness, self.orientation)
+        return RosetteInstance(center, radius, arcs, tag)
 
 
 # ── RosetteLayout protocol ─────────────────────────────────────────────────
@@ -117,11 +111,64 @@ class PerSubWindowLayout(RosetteLayout):
         return instances
 
 
+# ── ConvexTriangleRosette ──────────────────────────────────────────────────
+
+class ConvexTriangleRosette(RosetteGenerator):
+    """Convex triangle rosette — curved triangle between adjacent sub-arches
+    with a trefoil (3 foils) inscribed in its three corners."""
+
+    def __init__(self, n_foils=3, foil_type='round',
+                 pointedness=1.15, orientation='standing'):
+        self.n_foils = n_foils
+        self.foil_type = foil_type
+        self.pointedness = pointedness
+        self.orientation = orientation
+
+    def generate_from_triangle(self, mt, pt_left, pt_right,
+                                side_length, tag='') -> RosetteInstance:
+        from .geometry import convex_triangle_rosette
+        boundary, foil_arcs, center, radius = convex_triangle_rosette(
+            mt, pt_left, pt_right, side_length,
+        )
+        return RosetteInstance(center, radius, foil_arcs, tag,
+                               boundary_arcs=boundary)
+
+
+# ── ConvexTriangleLayout ───────────────────────────────────────────────────
+
+class ConvexTriangleLayout(RosetteLayout):
+    """Places convex triangle rosettes between adjacent sub-arches.
+    For exactly 2 sub-windows, places one triangle.
+    For >2 sub-windows, places a triangle between each adjacent pair."""
+
+    def place(self, outer_arch, sub_windows, generator, params) -> List[RosetteInstance]:
+        if not isinstance(generator, ConvexTriangleRosette):
+            return []
+        n = len(sub_windows)
+        if n < 2:
+            return []
+
+        mt = outer_arch[0].end
+        instances = []
+        for i in range(n - 1):
+            left_sw = sub_windows[i]
+            right_sw = sub_windows[i + 1]
+            pt_left = left_sw.arch[len(left_sw.arch) // 2].start
+            pt_right = right_sw.arch[len(right_sw.arch) // 2].start
+            side_length = abs(pt_left.x - pt_right.x)
+            tag = f'pair_{i}_{i+1}'
+            instances.append(
+                generator.generate_from_triangle(mt, pt_left, pt_right, side_length, tag)
+            )
+        return instances
+
+
 # ── Layout registry ────────────────────────────────────────────────────────
 
 _LAYOUTS = {
     'central': CentralRosetteLayout,
     'per_sub_window': PerSubWindowLayout,
+    'convex_triangle': ConvexTriangleLayout,
 }
 
 
