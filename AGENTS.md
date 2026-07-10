@@ -7,12 +7,12 @@ Package-based Python project. No tests yet, no CI. Python 3.7.
 ```
 gothic_tracery/
   __init__.py           # Public re-exports
-  cli.py                # CLI entry point (8 configs)
+  cli.py                # CLI entry point (random + explicit configs)
   geometry.py           # Math primitives: Point, Arc, circle_intersection,
                         #   ellipse_line_intersection, multi_foil_rosette,
                         #   generate_pane_cusps, convex_triangle_rosette
-  renderers.py          # SVGRenderer (walks ComposedWindow tree)
-  styles.py             # build_window() — recursive tree assembly
+  renderers.py          # SVGRenderer (walks ComposedWindow tree recursively)
+  styles.py             # build_window() — recursive hierarchical tree assembly
   types.py              # WindowGeometry, ComposedWindow, WindowPane,
                         #   RosetteInstance dataclasses
   shapes.py             # ArchShape protocol + PointedArch
@@ -20,11 +20,15 @@ gothic_tracery/
                         #   MultiFoilRosette, CentralRosetteLayout,
                         #   PerSubWindowLayout, ConvexTriangleRosette,
                         #   ConvexTriangleLayout
+  debug.py              # Debug recorder for construction geometry
 Generative_parametric_design_of_Gothic_window_trac.md  # OCR paper text
 Generative_parametric_design_of_Gothic_window_trac.pdf # Original paper
 .github/
   workflows/
     python-package.yml  # CI: lint with ruff, test with pytest
+tests/
+  test_smoke.py         # Smoke tests: CLI, validation, recursive structure
+  __init__.py
 ```
 
 ## How to run
@@ -33,16 +37,25 @@ Generative_parametric_design_of_Gothic_window_trac.pdf # Original paper
 python3 -m gothic_tracery.cli
 ```
 
-Generates 8 SVG files in the repo root (no dependencies beyond stdlib).
+Generates 1 random SVG file in the repo root. Use `--count N` for multiple, or specify params explicitly (no dependencies beyond stdlib).
 
 ## Architecture
 
-Two layers (graph.py was removed — see git history for PlanarGraph):
+Three layers:
 
 1. **Geometry** (`geometry.py`, `shapes.py`, `rosettes.py`, `types.py`) — pure math + strategy objects. Produces `WindowGeometry` with a recursive `ComposedWindow`/`WindowPane` tree.
-2. **Rendering** (`renderers.py`) — `SVGRenderer` walks the tree and emits SVG paths.
+2. **Tree assembly** (`styles.py`) — `build_window()` builds the recursive window tree. Previously flat (root → N leaf panes); now recursively groups panes into intermediate `ComposedWindow` nodes by factor 2 or 3.
+3. **Rendering** (`renderers.py`) — `SVGRenderer` walks the tree and emits SVG paths for outer arches, sub-arches, rosettes (at every level), cusps, and mullions.
 
-Wired together in `styles.py` (tree assembly) and `cli.py` (entry point).
+Wired together in `cli.py` (entry point).
+
+### Tree grouping
+
+`n_subwindows` must be 2-3-smooth (n = 2^a × 3^b: 1, 2, 3, 4, 6, 8, 9, 12, 16, …). The tree is built recursively:
+- **n ≤ 3**: create n leaf `WindowPane`s directly, wrap in `ComposedWindow`
+- **n > 3**: choose grouping factor k ∈ {2, 3}, split into k groups of n/k panes, recurse
+
+Each `ComposedWindow` at every level can host its own rosette. Sub-level rosette config is independently controllable.
 
 ## Coordinate system
 
@@ -51,9 +64,13 @@ SVG-native: y increases downward. Arch base at y=0, tip at y<0 (higher on screen
 ## Core types
 
 - `WindowGeometry` — root container: `width`, `height`, `root: ComposedWindow`, convenience fields
-- `ComposedWindow` — internal node: `outer_arch`, `children: List[WindowSpec]`, `rosette_instances`
+- `ComposedWindow` — internal node: `outer_arch`, `children: List[WindowSpec]`, `rosette_instances`, `sill_y`
 - `WindowPane` — leaf node: `arch`, `cutouts` (cusps), `sill_y`
 - `RosetteInstance` — `center`, `radius`, `arcs`, `tag`, `boundary_arcs`
+
+### ComposedWindow.arch property
+
+`ComposedWindow` has a `.arch` property that returns `.outer_arch`, matching `WindowPane.arch`. This allows rosette layout code to treat both node types uniformly when computing child arch geometry.
 
 ## Key parameters (build_window)
 
@@ -62,13 +79,16 @@ SVG-native: y increases downward. Arch base at y=0, tip at y<0 (higher on screen
 | `width` | 4.0 | Window width |
 | `height` | 6.0 | Window height (arch base to sill) |
 | `excess` | 1.0 | Arch shape: 1.0=equilateral, >1.0=pointed, <1.0=four-centered |
-| `n_subwindows` | 2 | Number of lancet sub-windows. 0 = single pane with cusps |
+| `n_subwindows` | 2 | Number of leaf panes (must be 2-3-smooth). 0 = single pane with cusps |
 | `n_foils` | 3 | Rosette foil count (0 = no rosette) |
 | `foil_type` | 'round' | 'round' or 'pointed' |
 | `pointedness` | 1.15 | Displacement ratio for pointed foils |
 | `orientation` | 'standing' | 'standing' or 'lying' |
 | `n_cusps` | 3 | Number of cusps per WindowPane leaf (0 = none) |
 | `rosette_type` | 'circle' | 'circle' or 'triangle' |
+| `group_factor` | auto | 2 or 3 — preferred grouping at each level |
+| `sub_rosette_type` | same as root | Rosette type for intermediate levels |
+| `sub_n_foils` | same as root | Foil count for intermediate levels |
 
 ## Arc sweep rules (critical — easy to get wrong)
 
@@ -96,15 +116,39 @@ For a rosette circle tangent to the outer arch (internally) and the side pane in
 
 Solved via `ellipse_line_intersection()` in geometry.py. For n=2, the right pane's left arc (`sub_windows[-1].arch[0]`) is used instead (mirror symmetry gives the same result).
 
-For equilateral arches (excess=1.0), both foci coincide at `(-2, 0)` — the ellipse degenerates to a circle, and the solver handles it correctly.
+For equilateral arches (excess=1.0), both foci coincide — the ellipse degenerates to a circle, and the solver handles it correctly.
 
-## Central pane lowering (3+ odd sub-windows)
+**Sub-level placement**: `CentralRosetteLayout` computes the ellipse intersection vertical line `ax` from the outer arch midpoint (`(outer_arch[0].start.x + outer_arch[-1].end.x) / 2`), not `x=0`. This is critical for correct sub-level rosette positioning.
 
-For n≥3 odd sub-windows, the central pane's equilateral arch is translated downward so its tip meets the rosette:
+## Central pane lowering (3+ odd children at any level)
+
+Applies **recursively** at every tree level where a `ComposedWindow` has 3+ odd children AND a rosette. The middle child's arch is lowered so its tip meets the rosette bottom:
 - **Triangle rosette**: tip lands on the bottom boundary arc of the convex triangle
 - **Circle rosette**: tip lands on the rosette circle bottom (`ri.center.y + ri.radius`)
 
-The arch stays equilateral (excess=1.0) — base points `p_L` and `p_R` are moved from `y=0` to `y=dy`, and the tip is recomputed from the translated base. This is done in `styles.py:263-292`.
+The arch stays equilateral (excess=1.0) — base points `p_L` and `p_R` are moved from `y=0` to `y=dy`, and the tip is recomputed from the translated base.
+
+**Two key details**:
+1. The tip x-coordinate must be the pane's center x (`(x_left + x_right) / 2`), NOT `0.0` (which is only correct at root level).
+2. For `ComposedWindow` children being lowered, the entire internal subtree is translated by dy via `_translate_node()`, including child arches, cusps, and rosette instances. The outer arch is recomputed from scratch at the new base.
+
+**Mullion alignment**: Mullions between siblings start at `node.outer_arch[0].start.y` (the node's arch base), NOT hardcoded `0.0`. This ensures that mullions in lowered sub-groups start at the lowered base.
+
+## Recursive lowering in detail
+
+When a `ComposedWindow` has 3+ odd children and a rosette:
+
+1. The middle child is identified.
+2. The rosette bottom is computed (circle radius offset or triangle boundary arc).
+3. `dy = target_tip_y - equil_tip_y` gives the translation amount.
+4. If the middle child is a `WindowPane`: a new equilateral arch is built at y=dy, cusps regenerated from the new arch.
+5. If the middle child is a `ComposedWindow`: `_translate_node()` shifts every arc/point/center in the subtree by dy, then the outer_arch is replaced with a freshly computed one at the lowered base. Rosette instances in the subtree are also translated.
+
+Helper functions in `styles.py`:
+- `_translate_point(p, dy)` — translate a Point
+- `_translate_arc(a, dy)` — translate an Arc
+- `_translate_ri(ri, dy)` — translate a RosetteInstance
+- `_translate_node(node, dy)` — recursively translate a whole subtree
 
 ## Convex triangle rosette
 
@@ -127,3 +171,7 @@ Not currently implemented in the tree-walking renderer. Was previously done with
 - **Rosette ellipse foci**: For n≥3 odd, use left pane's right arc (`sub_windows[0].arch[1]`), not the central pane's left arc. For n=2, use the right pane's left arc (mirror symmetry gives the same result).
 - **Picking ellipse intersection**: Pick the higher point (lower y in SVG coords).
 - **Convex triangle rosette**: Pane cusps and convex triangle rosettes are independent features; don't confuse their geometry.
+- **Sub-level central pane lowering tip x**: Must use `cx = (x_left + x_right) / 2`, NOT `0.0`. The hardcoded `0.0` was the root cause of broken 3-pane sub-groups at non-root levels.
+- **Sub-level lowering must translate subtree**: When lowering a `ComposedWindow` child, all internal children, cusps, and rosettes must also be translated by dy. Only replacing the `outer_arch` leaves internal geometry at y=0, creating misplaced cusps and arches.
+- **Mullion start y in lowered sub-groups**: Mullions must start at `node.outer_arch[0].start.y`, not `0.0`. Hardcoded `0.0` causes mullions to start above the lowered arch base.
+- **Sub-level rosette ellipse line x**: The vertical line for ellipse intersection must be at the sub-group's midpoint x, not `x=0`. Hardcoded `x=0` places tiny sub-level rosettes off-center.

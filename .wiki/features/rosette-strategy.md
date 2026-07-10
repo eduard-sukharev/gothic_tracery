@@ -6,7 +6,7 @@ language: "default"
 source_paths:
   - "gothic_tracery/rosettes.py"
   - "gothic_tracery/geometry.py"
-updated_at: "2026-07-09"
+updated_at: "2026-07-10"
 ---
 
 # Rosette Strategy
@@ -48,6 +48,8 @@ Decides where rosettes are placed within the window:
 def place(outer_arch, sub_windows, generator, params) -> List[RosetteInstance]
 ```
 
+`sub_windows` can contain both `WindowPane` and `ComposedWindow` instances. Both types have an `.arch` property (`.arch` for WindowPane, `.arch`→`.outer_arch` for ComposedWindow), so layout code treats them uniformly.
+
 ### CentralRosetteLayout
 
 Classic single rosette centered in the spandrel (couronnement) above the sub-windows. Center computed via ellipse-line intersection (Apollonius circle problem):
@@ -55,13 +57,14 @@ Classic single rosette centered in the spandrel (couronnement) above the sub-win
 - Focus 1: outer arch right arc center (`outer_arch[-1].center`)
 - Focus 2: left pane's right arc center (`sub_windows[0].arch[1].center`) for n≥3 odd; right pane's left arc center (`sub_windows[-1].arch[0].center`) for n=2
 - Constant sum: `ro.radius() + ls.radius()`
+- Vertical line x: midpoint of the outer arch (`(outer_arch[0].start.x + outer_arch[-1].end.x) / 2`)
 - Solved via `ellipse_line_intersection()` in geometry.py
 
 The ellipse equation `dist(O, C_outer) + dist(O, C_left) = R_outer + r_left` follows from the two tangency constraints (rosette internally tangent to outer arch, externally tangent to side pane inner arc). For equilateral arches (excess=1.0) the foci coincide — the ellipse degenerates to a circle, and the solver handles it correctly.
 
-Falls back to `center = (0, -width * 0.3)` if ellipse intersection fails.
+**Sub-level placement**: The vertical line x for ellipse intersection is computed from the outer arch midpoint, not hardcoded `x=0`. This ensures correct positioning at any tree level.
 
-For n≥3 odd sub-windows, the central pane's equilateral arch is translated downward so its tip lands on the rosette circle bottom (`ri.center.y + ri.radius`). This is done in `styles.py:263-292` for both circle and triangle rosettes.
+Falls back to `center = (ax, -width * 0.3)` if ellipse intersection fails.
 
 ### PerSubWindowLayout
 
@@ -74,8 +77,6 @@ rosette_configs = {
     'side': {'n_foils': 3, ...},     # narrower side windows
 }
 ```
-
-This produces hierarchical layouts like a larger center hexafoil with smaller side trefoils.
 
 ### ConvexTriangleLayout
 
@@ -96,9 +97,16 @@ Carries everything a consumer needs:
 | `boundary_arcs` | Convex triangle boundary arcs (3 arcs, empty for multi-foil) |
 | `tag` | Semantic label (`'center'`, `'side'`, `'pair_0_1'`) |
 
-## Backward compatibility
+## Per-level rosette configuration
 
-When `build_window()` receives flat `n_foils`/`foil_type` params (no explicit generator/layout), it auto-creates `MultiFoilRosette` + `CentralRosetteLayout`. When `rosette_type='triangle'` and `n_subwindows >= 2`, it auto-creates `ConvexTriangleRosette` + `ConvexTriangleLayout`.
+In the recursive tree architecture, each level has its own rosette config:
+
+```python
+root_ros_cfg = {'type': 'circle', 'n_foils': 3, ...}
+sub_ros_cfg = {'type': 'triangle', 'n_foils': 3, ...}  # sub-levels
+```
+
+Controlled via CLI args `--sub-rosette-type` and `--sub-n-foils`. Default: sub-levels use the same config as root.
 
 ## Related pages
 

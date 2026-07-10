@@ -3,7 +3,7 @@ title: "Gothic Window Tracery — Wiki"
 type: "index"
 status: "active"
 language: "default"
-last_commit: "fb3965189498117ae80d881217834bfa8cc0c649"
+last_commit: "ac2f0b7421f839f87c75f8d98abcef23b3848296"
 updated_at: "2026-07-10"
 ---
 
@@ -11,7 +11,7 @@ updated_at: "2026-07-10"
 
 ## What is this?
 
-A Python SVG generator that produces Gothic window tracery — the stone arch-and-rosette patterns found in medieval cathedrals. Based on the 2004 paper by Havemann & Fellner, implemented as a two-layer architecture (geometry tree → SVG renderer) with `ComposedWindow`/`WindowPane` recursive composition, swappable arch shapes (pointed), strategy-based rosette system (multi-foil, convex triangle), and pane cusps.
+A Python SVG generator that produces Gothic window tracery — the stone arch-and-rosette patterns found in medieval cathedrals. Based on the 2004 paper by Havemann & Fellner, implemented as a three-layer architecture (geometry → tree assembly → SVG renderer) with recursive `ComposedWindow`/`WindowPane` composition, 2-3-smooth tree grouping, swappable arch shapes, strategy-based rosette system, and pane cusps.
 
 ## Get started
 
@@ -19,27 +19,29 @@ A Python SVG generator that produces Gothic window tracery — the stone arch-an
 python3 -m gothic_tracery.cli
 ```
 
-Generates 8 SVG files in the repo root. No dependencies beyond stdlib.
+Generates 1 random SVG file in the repo root (use `--count N` for more). No dependencies beyond stdlib.
 
 **First files to read:**
-- `gothic_tracery/cli.py` — entry point wiring style → renderer for 8 configs
-- `gothic_tracery/styles.py` — `build_window()`, the recursive tree assembly layer
-- `gothic_tracery/types.py` — `WindowGeometry`, `ComposedWindow`, `WindowPane` data model
+- `gothic_tracery/cli.py` — entry point wiring params → style → renderer
+- `gothic_tracery/styles.py` — `build_window()`, recursive tree assembly with `_build_composed_window()`
+- `gothic_tracery/types.py` — `WindowGeometry`, `ComposedWindow`, `WindowPane`, `RosetteInstance`
 - `AGENTS.md` — parameter reference, arc sweep rules, common mistakes
 
-**Safe first change:** Tweak `width`, `height`, or `excess` in one of the config dicts inside `cli.py`.
+**Safe first change:** Tweak `width`, `height`, or `excess` in the CLI call.
 
-**Dangerous change:** Swapping the center assignment in `PointedArch` — left arc must use `mR` as center, right arc uses `mL`. See `pointed-arch-center-swap` bug-fix.
+**Dangerous change:** Hardcoding `0.0` for sub-level central pane tip x — must use the pane's center `cx`. See `lowered-pane-tip-x` bug-fix.
 
 ## Why does it exist?
 
-To explore the generative parametric design of Gothic window tracery (Havemann & Fellner 2004), implemented as a minimal Python/SVG proof-of-concept. Refactored from a 360-line monolith into a modular framework using recursive tree composition, supporting variable geometry (n sub-windows, single-pane cusp mode), multi-foil and convex triangle rosettes, and future backends (OpenSCAD, DXF).
+To explore the generative parametric design of Gothic window tracery (Havemann & Fellner 2004), implemented as a minimal Python/SVG proof-of-concept. Refactored from a 360-line monolith into a modular framework using recursive tree composition with 2-3-smooth grouping, multi-foil and convex triangle rosettes at every tree level, and future backends (OpenSCAD, DXF).
 
 ## What happens when I run it?
 
-1. `build_window()` in `styles.py` computes geometry recursively: outer arch, n sub-windows (or single pane with cusps), rosette instances → `WindowGeometry` with `ComposedWindow` root
-2. `SVGRenderer.render()` walks the `ComposedWindow`/`WindowPane` tree and emits SVG paths — outer arch, sub-arches, mullions, cusps, rosette foils, sill
-3. 8 SVG files written to the repo root
+1. `resolve_window_params()` normalizes/randomizes parameters (n_subwindows must be 2-3-smooth)
+2. `build_window()` recursively assembles the tree: panels are grouped by factor 2 or 3 at each level, each `ComposedWindow` gets its own outer arch and rosette
+3. Central pane lowering applies recursively at any level with 3+ odd children and a rosette
+4. `SVGRenderer.render()` walks the tree and emits SVG paths for outer arches, sub-arches, rosettes (at every level), cusps, and mullions
+5. Output written to the repo root
 
 ## Where is data saved?
 
@@ -47,22 +49,25 @@ SVG files are written to the repo root directory. No other files are created or 
 
 ## Important moving parts
 
-- **`gothic_tracery/` package** — 9 modules organized in two layers:
+- **`gothic_tracery/` package** — 9 modules organized in three layers:
   - **Geometry** (`geometry.py`, `shapes.py`, `rosettes.py`, `types.py`): pure math and strategy objects. Produces a recursive `ComposedWindow`/`WindowPane` tree.
+  - **Tree assembly** (`styles.py`): `build_window()` with recursive `_build_composed_window()`, 2-3-smooth validation, central pane lowering, subtree translation.
   - **Renderers** (`renderers.py`): `SVGRenderer` walks the tree, SVG output. DXF/OpenSCAD stubs.
-  - **Assembly** (`styles.py`, `cli.py`): wires geometry → renderer
+  - **Entry point** (`cli.py`): accepts `--group-factor`, `--sub-rosette-type`, `--sub-n-foils`.
 
-Detailed breakdown at `concepts/two-layer-architecture.md`.
+Detailed breakdown at [[two-layer-architecture]].
 
 ## What should I avoid breaking?
 
 - **Center assignment**: In `PointedArch`, left arc center = `mR`, right arc center = `mL`. Swapping produces a concave arch.
 - **`Arc.radius()` fallback**: When `center == start` (equilateral, excess=1.0), falls back to `center.dist(end)`. Removing breaks equilateral arches.
 - **Ellipse intersection line length**: Vertical line must extend ±1000 units beyond ellipse center. Clamping produces no intersection.
-- **Sweep direction**: Structural arcs use short way (dynamic sweep). Foil arcs use long way (`long_way=True`). Cusp arcs use short way (`long_way=False`). Mixing produces inverted geometry.
-- **Rosette ellipse foci**: Must use the arcs that face the rosette from the side panes — outer arch right arc and left pane's right arc (`sub_windows[0].arch[1]`) for n≥3 odd; right pane's left arc for n=2.
-- **Central pane lowering**: For n≥3 odd, the central pane's equilateral arch is translated downward (not reshaped) so its tip meets the rosette circle bottom. Both circle and triangle rosettes use the same equilateral translation.
-- **Convex vs cusp rosettes**: `ConvexTriangleRosette` solves foil radius via binary search; `generate_pane_cusps` uses exact geometry. Don't conflate them.
+- **Sweep direction**: Structural arcs use short way (dynamic sweep). Foil arcs use long way (`long_way=True`). Cusp arcs use short way (`long_way=False`).
+- **Rosette ellipse foci**: Must use the arcs that face the rosette from the side panes — outer arch right arc and left pane's right arc for n≥3 odd; right pane's left arc for n=2.
+- **Sub-level rosette placement**: Must use the sub-group's midpoint x for ellipse intersection, not `x=0`. See `sub-level-rosette-ax` bug-fix.
+- **Central pane lowering tip x**: Must use `cx = (x_left + x_right) / 2`, not `0.0`. See `lowered-pane-tip-x` bug-fix.
+- **Subtree translation on lowered ComposedWindow**: All internal children, cusps, and rosettes must be translated by dy. See `lowered-subtree-translation` bug-fix.
+- **Mullion start y in lowered sub-groups**: Must start at `node.outer_arch[0].start.y`, not `0.0`.
 - **graph.py**: Was deleted. The old PlanarGraph engine is gone — renderer walks the tree directly. See git history.
 
 ## Where do I look first?
@@ -77,6 +82,9 @@ Detailed breakdown at `concepts/two-layer-architecture.md`.
 - [[pointed-arch-center-swap]] — notable bug fix: swapped centers
 - [[rosette-center-wrong-arc]] — notable bug fix: wrong ellipse focus
 - [[circle-rosette-foci-fix]] — notable bug fix: used central pane instead of side pane arcs
+- [[sub-level-rosette-ax]] — bug fix: sub-level rosette ellipse x must use group midpoint
+- [[lowered-pane-tip-x]] — bug fix: central pane lowering tip x must use pane center
+- [[lowered-subtree-translation]] — bug fix: lowered ComposedWindow must translate entire subtree
 - [[sub-window-edge-distribution]] — edge-to-edge distribution
 - [[svg-viewbox-cropping]] — viewBox computation fix
 - [[vermeulen-thesis-2021]] — alternative module-based PCG approach

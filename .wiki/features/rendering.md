@@ -5,7 +5,7 @@ status: "active"
 language: "default"
 source_paths:
   - "gothic_tracery/renderers.py"
-updated_at: "2026-07-09"
+updated_at: "2026-07-10"
 ---
 
 # SVG Rendering
@@ -20,9 +20,17 @@ The renderer no longer uses a PlanarGraph intermediary. It walks the tree direct
 SVGRenderer.render(win)
   └── _render_thin(win)
         └── _draw_node_thin(root, node, win)
-              ├── ComposedWindow: draw outer arch, rosette foils, recurse into children, draw mullions
+              ├── ComposedWindow: draw outer arch, rosette circle + foil arcs + boundary arcs,
+              │                   recurse into children, draw mullions between siblings
               └── WindowPane: draw sub-arch, draw cusps (cutouts)
 ```
+
+## Key behaviors
+
+- **Roette foil arcs** are drawn per-level from `node.rosette_instances` (not from a flat `win.rosette` list).
+- **Rosette circle** is drawn BEFORE children (behind the children's geometry).
+- **Mullions** start at `node.outer_arch[0].start.y` (the node's arch base), not hardcoded `0.0`. This correctly handles lowered sub-groups.
+- **Convex triangle boundary arcs** are drawn at each level from `node.rosette_instances[].boundary_arcs`.
 
 ## Thin mode (only mode)
 
@@ -34,6 +42,7 @@ Stroke-only output with dashed/dotted overlay lines:
 | Sub-arches | Dark gray (#444) | 0.02 | `sub-arch` |
 | Mullions | Dark gray (#444) | 0.02 | vertical line |
 | Cusps | Medium gray (#555) | 0.015 | `cusp` |
+| Rosette circle | Black | 0.025 | `rosette-circle` |
 | Rosette foils | Medium gray (#666) | 0.015 | `foil` |
 | Convex triangle boundary | Dark gray (#444) | 0.02 | `convex-triangle` |
 | Sill | Black | 0.025 | horizontal line |
@@ -59,19 +68,6 @@ max_y = h + margin
 ```
 
 No coordinate shifting — points are used as-is, viewBox handles padding.
-
-## Auto-generated configs (8 outputs)
-
-| File | Key Features |
-|---|---|
-| `gothic_window_simple.svg` | 2 sub-windows, no rosette |
-| `gothic_window_trefoil.svg` | 3 round standing foils |
-| `gothic_window_quadrefoil.svg` | 4 round standing foils |
-| `gothic_window_lying_quadrefoil.svg` | 4 round lying foils |
-| `gothic_window_triple_lancet.svg` | 3 sub-windows, no rosette |
-| `gothic_window_quad_lancet.svg` | 4 sub-windows, no rosette |
-| `gothic_window_pane_trefoil.svg` | Single pane with 3 cusps (`n_subwindows=0`) |
-| `gothic_window_convex_triangle.svg` | Convex triangle rosette between 2 sub-arches |
 
 ## Thick mode (not implemented)
 

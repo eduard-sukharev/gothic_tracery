@@ -6,7 +6,7 @@ language: "default"
 source_paths:
   - "gothic_tracery/types.py"
   - "gothic_tracery/styles.py"
-updated_at: "2026-07-09"
+updated_at: "2026-07-10"
 ---
 
 # Window Geometry Data Model
@@ -48,6 +48,9 @@ Internal node — an enclosing pointed arch, children, and optional rosettes:
 | `outer_arch` | `List[Arc]` | Main arch centerline arcs |
 | `children` | `List[WindowSpec]` | Sub-windows (leaf panes or nested ComposedWindows) |
 | `rosette_instances` | `List[RosetteInstance]` | Rosettes in this window's spandrel |
+| `sill_y` | `float` | Sill y-coordinate (used by renderer for mullions) |
+
+**`.arch` property**: `ComposedWindow` has an `.arch` property that returns `.outer_arch`, matching `WindowPane.arch`. Rosette layout code uses this to treat both node types uniformly.
 
 ## WindowGeometry
 
@@ -63,6 +66,32 @@ Complete description of a Gothic window's structural geometry:
 | `circle_radius` | `float` | Convenience: first rosette's radius |
 | `rosette` | `List[Arc]` | Convenience: all rosette foil arcs flattened |
 | `rosette_instances` | `List[RosetteInstance]` | Convenience: all rosette instances |
+| `debug_info` | `Optional[DebugInfo]` | Optional debug construction geometry |
+
+## Tree structure examples
+
+```
+n=4:
+ComposedWindow x=[-2.00,2.00] rosette_r=1.000
+  ComposedWindow x=[-2.00,0.00] rosette_r=0.500
+    WindowPane x=[-2.00,-1.00]
+    WindowPane x=[-1.00,0.00]
+  ComposedWindow x=[0.00,2.00] rosette_r=0.500
+    WindowPane x=[0.00,1.00]
+    WindowPane x=[1.00,2.00]
+
+n=8:
+ComposedWindow x=[-2.00,2.00] rosette_r=1.000
+  ComposedWindow x=[-2.00,0.00] rosette_r=0.500
+    ComposedWindow x=[-2.00,-1.00] rosette_r=0.250
+      WindowPane x=[-2.00,-1.50]
+      WindowPane x=[-1.50,-1.00]
+    ComposedWindow x=[-1.00,0.00] rosette_r=0.250
+      WindowPane x=[-1.00,-0.50]
+      WindowPane x=[-0.50,0.00]
+  ComposedWindow x=[0.00,2.00] rosette_r=0.500
+    ...
+```
 
 Python 3.7 note: uses `from __future__ import annotations` to avoid circular imports with `rosettes.py`.
 
