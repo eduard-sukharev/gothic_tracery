@@ -31,6 +31,7 @@ Pure math with zero dependencies. Produces geometric primitives (`Point`, `Arc`)
 | `types.py` | Data model: `WindowGeometry`, `ComposedWindow`, `WindowPane`, `RosetteInstance` dataclasses |
 | `shapes.py` | Strategy: `ArchShape` protocol + `PointedArch` |
 | `rosettes.py` | Strategy: `RosetteGenerator` (MultiFoilRosette, ConvexTriangleRosette), `RosetteLayout` (CentralRosetteLayout, PerSubWindowLayout, ConvexTriangleLayout) |
+| `debug.py` | Side-channel `DebugRecorder` for construction geometry visualization (no-op when inactive) |
 
 ## Layer 2: Tree Assembly
 
@@ -70,7 +71,7 @@ Roette foil arcs are rendered per-level from `node.rosette_instances`, not from 
 
 ## Configuration flow
 
-Parameters flow from CLI args → `resolve_window_params()` → `build_window()` → `WindowGeometry` → `SVGRenderer`. The typed `WindowGeometry` dataclass carries all structural information; the renderer walks the tree recursively.
+Parameters flow from CLI args → `resolve_window_params()` → `build_window()` → `WindowGeometry` → `SVGRenderer`. The typed `WindowGeometry` dataclass carries all structural information; the renderer walks the tree recursively. Debug geometry is stored in `WindowGeometry.debug_info` (set via `--debug` CLI flag).
 
 ## Tree structure examples
 

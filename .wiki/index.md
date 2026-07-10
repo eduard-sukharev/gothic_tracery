@@ -3,7 +3,7 @@ title: "Gothic Window Tracery — Wiki"
 type: "index"
 status: "active"
 language: "default"
-last_commit: "ac2f0b7421f839f87c75f8d98abcef23b3848296"
+last_commit: "04a3fc427b1863f55004bc4ef67a0f9c1712ee83"
 updated_at: "2026-07-10"
 ---
 
@@ -50,10 +50,11 @@ SVG files are written to the repo root directory. No other files are created or 
 ## Important moving parts
 
 - **`gothic_tracery/` package** — 9 modules organized in three layers:
-  - **Geometry** (`geometry.py`, `shapes.py`, `rosettes.py`, `types.py`): pure math and strategy objects. Produces a recursive `ComposedWindow`/`WindowPane` tree.
+  - **Geometry** (`geometry.py`, `shapes.py`, `rosettes.py`, `types.py`, `debug.py`): pure math and strategy objects. Produces a recursive `ComposedWindow`/`WindowPane` tree.
   - **Tree assembly** (`styles.py`): `build_window()` with recursive `_build_composed_window()`, 2-3-smooth validation, central pane lowering, subtree translation.
   - **Renderers** (`renderers.py`): `SVGRenderer` walks the tree, SVG output. DXF/OpenSCAD stubs.
-  - **Entry point** (`cli.py`): accepts `--group-factor`, `--sub-rosette-type`, `--sub-n-foils`.
+  - **Entry point** (`cli.py`): accepts `--group-factor`, `--sub-rosette-type`, `--sub-n-foils`, `--debug`.
+  - **Tests** (`tests/test_smoke.py`): smoke tests run via pytest in CI.
 
 Detailed breakdown at [[two-layer-architecture]].
 
@@ -87,5 +88,7 @@ Detailed breakdown at [[two-layer-architecture]].
 - [[lowered-subtree-translation]] — bug fix: lowered ComposedWindow must translate entire subtree
 - [[sub-window-edge-distribution]] — edge-to-edge distribution
 - [[svg-viewbox-cropping]] — viewBox computation fix
+- [[debug-visualization]] — construction geometry debug recorder
+- [[testing]] — smoke test suite
 - [[vermeulen-thesis-2021]] — alternative module-based PCG approach
 - [[havemann-fellner-2004]] — full paper text

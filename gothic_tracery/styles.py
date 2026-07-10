@@ -72,6 +72,23 @@ def _ros_cfg_defaults(cfg: Optional[Dict]) -> Optional[Dict]:
     }
 
 
+def _random_rosette_cfg(rng, pointedness=1.15, foil_type='round', orientation='standing'):
+    """Generate a random rosette config dict for a single level."""
+    rtype = rng.choice(['circle', 'triangle'])
+    if rtype == 'triangle':
+        return {
+            'type': 'triangle', 'n_foils': 3,
+            'foil_type': 'round', 'pointedness': pointedness,
+            'orientation': 'standing',
+        }
+    n_foils = rng.choice([3, 4, 6, 8])
+    return {
+        'type': 'circle', 'n_foils': n_foils,
+        'foil_type': foil_type, 'pointedness': pointedness,
+        'orientation': orientation,
+    }
+
+
 # ── Leaf pane building ──────────────────────────────────────────────────
 
 def _build_leaf_panes(n: int, x_left: float, x_right: float,
@@ -230,6 +247,7 @@ def _build_composed_window(
     group_factor: Optional[int],
     debug_recorder,
     level: int = 0,
+    rng=None,
 ) -> ComposedWindow:
     """Recursively build a ComposedWindow (or subtree) containing n leaf panes.
 
@@ -250,7 +268,13 @@ def _build_composed_window(
         group_size = n // k
         sw_width = (x_right - x_left) / k
         children = []
-        child_ros_cfg = sub_rosette_cfg if sub_rosette_cfg is not None else rosette_cfg
+        if rng is not None:
+            base_foil = rosette_cfg.get('foil_type', 'round') if rosette_cfg else 'round'
+            base_point = rosette_cfg.get('pointedness', 1.15) if rosette_cfg else 1.15
+            base_orient = rosette_cfg.get('orientation', 'standing') if rosette_cfg else 'standing'
+            child_ros_cfg = _random_rosette_cfg(rng, base_point, base_foil, base_orient)
+        else:
+            child_ros_cfg = sub_rosette_cfg if sub_rosette_cfg is not None else rosette_cfg
         for i in range(k):
             cx_left = x_left + i * sw_width
             cx_right = cx_left + sw_width
@@ -259,6 +283,7 @@ def _build_composed_window(
                 arch_shape, excess, height, n_cusps,
                 child_ros_cfg, sub_rosette_cfg,
                 group_factor, debug_recorder, level + 1,
+                rng=rng,
             )
             children.append(child)
 
@@ -428,7 +453,8 @@ def build_window(width=4.0, height=6.0, excess=1.0,
                  rosette_type='circle',
                  sub_rosette_type=None, sub_n_foils=None,
                  group_factor=None,
-                 debug=False):
+                 debug=False,
+                 rng=None):
     """
     Build a Gothic window as a recursive composition tree.
 
@@ -506,22 +532,27 @@ def build_window(width=4.0, height=6.0, excess=1.0,
                 'orientation': orientation,
             }
 
+    # Build sub-level rosette config only when:
+    #  - user explicitly set sub_rosette_type, OR
+    #  - no rng provided (backward compat — fall back to root type).
+    # When neither holds, _build_composed_window will randomize each level independently.
     sub_ros_cfg: Optional[Dict[str, Any]] = None
-    sub_rtype = sub_rosette_type if sub_rosette_type is not None else rosette_type
-    sub_nf = sub_n_foils if sub_n_foils is not None else n_foils
-    if sub_nf > 0 and n_subwindows > 0:
-        if sub_rtype == 'triangle':
-            sub_ros_cfg = {
-                'type': 'triangle', 'n_foils': 3,
-                'foil_type': 'round', 'pointedness': pointedness,
-                'orientation': 'standing',
-            }
-        else:
-            sub_ros_cfg = {
-                'type': 'circle', 'n_foils': sub_nf,
-                'foil_type': foil_type, 'pointedness': pointedness,
-                'orientation': orientation,
-            }
+    if sub_rosette_type is not None or rng is None:
+        sub_rtype = sub_rosette_type if sub_rosette_type is not None else rosette_type
+        sub_nf = sub_n_foils if sub_n_foils is not None else n_foils
+        if sub_nf > 0 and n_subwindows > 0:
+            if sub_rtype == 'triangle':
+                sub_ros_cfg = {
+                    'type': 'triangle', 'n_foils': 3,
+                    'foil_type': 'round', 'pointedness': pointedness,
+                    'orientation': 'standing',
+                }
+            else:
+                sub_ros_cfg = {
+                    'type': 'circle', 'n_foils': sub_nf,
+                    'foil_type': foil_type, 'pointedness': pointedness,
+                    'orientation': orientation,
+                }
 
     # ── Recursive build ───────────────────────────────────────────────
     root = _build_composed_window(
@@ -529,6 +560,7 @@ def build_window(width=4.0, height=6.0, excess=1.0,
         arch_shape, excess, height, n_cusps,
         root_ros_cfg, sub_ros_cfg,
         group_factor, debug_recorder, level=0,
+        rng=rng,
     )
 
     # Convenience fields for backward compatibility

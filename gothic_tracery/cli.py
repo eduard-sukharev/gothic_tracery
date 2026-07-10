@@ -151,7 +151,7 @@ def main(argv=None):
         gf = kw.pop('group_factor', None)
         del kw['user_subwindows']
         win = build_window(**kw, sub_rosette_type=sub_rt, sub_n_foils=sub_nf,
-                           group_factor=gf, debug=args.debug)
+                           group_factor=gf, debug=args.debug, rng=random)
         renderer.render(win, fname)
 
     print("\nDone.")
