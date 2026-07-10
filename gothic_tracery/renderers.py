@@ -126,9 +126,10 @@ class SVGRenderer:
             for child in node.children:
                 self._draw_node_thin(root, child, win)
 
-                # Mullions between siblings
+                # Mullions between siblings (always start from y=0 so translated
+                # panes' base points connect to adjacent panes)
                 if isinstance(child, WindowPane) and child != node.children[-1]:
-                    l(root, child.x_right, child.arch[-1].end.y,
+                    l(root, child.x_right, 0.0,
                       child.x_right, child.sill_y, stroke='#444', sw=0.02)
 
         elif isinstance(node, WindowPane):

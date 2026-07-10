@@ -3,9 +3,10 @@ Window style generation — builds a recursive WindowSpec tree from
 high-level parameters.
 """
 
+import math
 import sys
 from typing import List, Tuple, Optional
-from .geometry import Point, Arc, circle_intersection, generate_pane_cusps
+from .geometry import Point, Arc, circle_intersection, pointed_arch, generate_pane_cusps
 from .debug import DebugRecorder
 from .types import WindowGeometry, ComposedWindow, WindowPane
 from .shapes import ArchShape, PointedArch
@@ -250,6 +251,50 @@ def build_window(width=4.0, height=6.0, excess=1.0,
         if rosette_instances:
             center = rosette_instances[0].center
             r_circle = rosette_instances[0].radius
+
+    # ── Lower central pane for 3+ sub-windows ───────────────────────────
+    if n_subwindows >= 3 and n_subwindows % 2 == 1 and rosette_instances:
+        mid = n_subwindows // 2
+        cp = children[mid]
+        ri = rosette_instances[0]
+        span = cp.x_right - cp.x_left
+        half = span / 2.0
+
+        if ri.boundary_arcs:
+            # Triangle rosette: translate equilateral arch base points down
+            # so the tip lands on the bottom boundary arc's lowest point.
+            bottom_arc = ri.boundary_arcs[0]  # Arc(pt_left, mt, pt_right)
+            target_tip_y = bottom_arc.center.y + bottom_arc.radius()
+        else:
+            # Circle rosette: translate equilateral arch base points down
+            # so the tip lands on the rosette circle bottom.
+            target_tip_y = ri.center.y + ri.radius
+
+        if target_tip_y > -0.01:
+            target_tip_y = -0.01
+
+        # Translate equilateral arch base points so tip meets target
+        equil_tip_y = -math.sqrt(3.0) * half
+        dy = target_tip_y - equil_tip_y
+        if dy < 0:
+            dy = 0.0
+        pL = Point(cp.x_left, dy)
+        pR = Point(cp.x_right, dy)
+        new_tip = Point(0.0, dy + equil_tip_y)
+        new_arch = [
+            Arc(pL, pR, new_tip, long_way=False),
+            Arc(new_tip, pL, pR, long_way=False),
+        ]
+
+        new_cutouts = generate_pane_cusps(new_arch, cp.x_left, cp.x_right, n_cusps,
+                                           debug=debug_recorder,
+                                           debug_group=f'cusps_{mid}')
+        children[mid] = WindowPane(
+            x_left=cp.x_left, x_right=cp.x_right,
+            arch=new_arch,
+            cutouts=new_cutouts,
+            sill_y=cp.sill_y,
+        )
 
     root = ComposedWindow(
         x_left=-hw, x_right=hw,

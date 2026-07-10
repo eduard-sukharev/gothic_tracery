@@ -50,13 +50,18 @@ def place(outer_arch, sub_windows, generator, params) -> List[RosetteInstance]
 
 ### CentralRosetteLayout
 
-Classic single rosette centered in the spandrel (couronnement) above the sub-windows. Center computed via ellipse-line intersection:
+Classic single rosette centered in the spandrel (couronnement) above the sub-windows. Center computed via ellipse-line intersection (Apollonius circle problem):
 
-- Foci obtained from `arch_shape.rosette_foci(outer_arch)` — outer arch right arc center and left arc center
+- Focus 1: outer arch right arc center (`outer_arch[-1].center`)
+- Focus 2: left pane's right arc center (`sub_windows[0].arch[1].center`) for n≥3 odd; right pane's left arc center (`sub_windows[-1].arch[0].center`) for n=2
 - Constant sum: `ro.radius() + ls.radius()`
 - Solved via `ellipse_line_intersection()` in geometry.py
 
+The ellipse equation `dist(O, C_outer) + dist(O, C_left) = R_outer + r_left` follows from the two tangency constraints (rosette internally tangent to outer arch, externally tangent to side pane inner arc). For equilateral arches (excess=1.0) the foci coincide — the ellipse degenerates to a circle, and the solver handles it correctly.
+
 Falls back to `center = (0, -width * 0.3)` if ellipse intersection fails.
+
+For n≥3 odd sub-windows, the central pane's equilateral arch is translated downward so its tip lands on the rosette circle bottom (`ri.center.y + ri.radius`). This is done in `styles.py:263-292` for both circle and triangle rosettes.
 
 ### PerSubWindowLayout
 

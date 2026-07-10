@@ -87,12 +87,24 @@ a = center + tangent_len * (cos(theta-phi), sin(theta-phi))
 b = center + tangent_len * (cos(theta+phi), sin(theta+phi))
 ```
 
-## Rosette center via ellipse
+## Circle rosette center via Apollonius (ellipse)
 
-Two-arch rosette center uses ellipse-line intersection:
-- Foci: outer arch right arc center + rightmost sub-window left arc center
-- Constant sum: `r_outer + r_sub`
-- Solved via `ellipse_line_intersection()` in geometry.py
+For a rosette circle tangent to the outer arch (internally) and the side pane inner arcs (externally), the center lies on the ellipse with:
+- Focus 1: outer arch right arc center (`outer_arch[-1].center`)
+- Focus 2: left pane's right arc center (`sub_windows[0].arch[1].center`)
+- Constant sum: `r_outer + r_left_pane_right`
+
+Solved via `ellipse_line_intersection()` in geometry.py. For n=2, the right pane's left arc (`sub_windows[-1].arch[0]`) is used instead (mirror symmetry gives the same result).
+
+For equilateral arches (excess=1.0), both foci coincide at `(-2, 0)` — the ellipse degenerates to a circle, and the solver handles it correctly.
+
+## Central pane lowering (3+ odd sub-windows)
+
+For n≥3 odd sub-windows, the central pane's equilateral arch is translated downward so its tip meets the rosette:
+- **Triangle rosette**: tip lands on the bottom boundary arc of the convex triangle
+- **Circle rosette**: tip lands on the rosette circle bottom (`ri.center.y + ri.radius`)
+
+The arch stays equilateral (excess=1.0) — base points `p_L` and `p_R` are moved from `y=0` to `y=dy`, and the tip is recomputed from the translated base. This is done in `styles.py:263-292`.
 
 ## Convex triangle rosette
 
@@ -112,6 +124,6 @@ Not currently implemented in the tree-walking renderer. Was previously done with
 - **`Arc.radius()` fallback**: When `center == start` (equilateral, excess=1.0), falls back to `center.dist(end)`. Removing breaks equilateral arches.
 - **Ellipse intersection line too long** (not too short): must extend ±1000 units, do NOT clamp. The line must be long enough to guarantee intersection.
 - **Sweep direction**: Structural arcs use short way, foil arcs use long way. Mixing produces inverted cusps.
-- **Rosette ellipse foci**: Must use the arcs that face the center — outer arch right arc and rightmost sub-arch left arc.
+- **Rosette ellipse foci**: For n≥3 odd, use left pane's right arc (`sub_windows[0].arch[1]`), not the central pane's left arc. For n=2, use the right pane's left arc (mirror symmetry gives the same result).
 - **Picking ellipse intersection**: Pick the higher point (lower y in SVG coords).
 - **Convex triangle rosette**: Pane cusps and convex triangle rosettes are independent features; don't confuse their geometry.

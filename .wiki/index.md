@@ -3,8 +3,8 @@ title: "Gothic Window Tracery — Wiki"
 type: "index"
 status: "active"
 language: "default"
-last_commit: "52874ca95b15cedd2a1afc031d9b3cf4c8199232"
-updated_at: "2026-07-09"
+last_commit: "fb3965189498117ae80d881217834bfa8cc0c649"
+updated_at: "2026-07-10"
 ---
 
 # Gothic Window Tracery
@@ -60,7 +60,8 @@ Detailed breakdown at `concepts/two-layer-architecture.md`.
 - **`Arc.radius()` fallback**: When `center == start` (equilateral, excess=1.0), falls back to `center.dist(end)`. Removing breaks equilateral arches.
 - **Ellipse intersection line length**: Vertical line must extend ±1000 units beyond ellipse center. Clamping produces no intersection.
 - **Sweep direction**: Structural arcs use short way (dynamic sweep). Foil arcs use long way (`long_way=True`). Cusp arcs use short way (`long_way=False`). Mixing produces inverted geometry.
-- **Rosette ellipse foci**: Must use the arcs that face the center — outer arch right arc and rightmost sub-arch left arc.
+- **Rosette ellipse foci**: Must use the arcs that face the rosette from the side panes — outer arch right arc and left pane's right arc (`sub_windows[0].arch[1]`) for n≥3 odd; right pane's left arc for n=2.
+- **Central pane lowering**: For n≥3 odd, the central pane's equilateral arch is translated downward (not reshaped) so its tip meets the rosette circle bottom. Both circle and triangle rosettes use the same equilateral translation.
 - **Convex vs cusp rosettes**: `ConvexTriangleRosette` solves foil radius via binary search; `generate_pane_cusps` uses exact geometry. Don't conflate them.
 - **graph.py**: Was deleted. The old PlanarGraph engine is gone — renderer walks the tree directly. See git history.
 
@@ -75,6 +76,7 @@ Detailed breakdown at `concepts/two-layer-architecture.md`.
 - [[coordinate-system]] — coordinate conventions and arc sweep rules
 - [[pointed-arch-center-swap]] — notable bug fix: swapped centers
 - [[rosette-center-wrong-arc]] — notable bug fix: wrong ellipse focus
+- [[circle-rosette-foci-fix]] — notable bug fix: used central pane instead of side pane arcs
 - [[sub-window-edge-distribution]] — edge-to-edge distribution
 - [[svg-viewbox-cropping]] — viewBox computation fix
 - [[vermeulen-thesis-2021]] — alternative module-based PCG approach

@@ -58,14 +58,20 @@ class RosetteLayout:
 
 class CentralRosetteLayout(RosetteLayout):
     """Single rosette centred in the largest spandrel space.
-    This is the classic behaviour for 2-sub-window arrangements."""
+    For 2 sub-windows uses the rightmost sub-arch.
+    For 3+ sub-windows uses the central sub-arch to keep the rosette centred."""
 
     def place(self, outer_arch, sub_windows, generator, params,
               debug: Optional[DebugRecorder] = None) -> List[RosetteInstance]:
         if not sub_windows:
             return []
         ro = outer_arch[-1] if len(outer_arch) > 1 else outer_arch[0]
-        ls = sub_windows[-1].arch[0]
+        n = len(sub_windows)
+        mid = n // 2
+        if n >= 3 and n % 2 == 1:
+            ls = sub_windows[0].arch[1]  # left pane's right arc
+        else:
+            ls = sub_windows[-1].arch[0]  # right pane's left arc (n=2)
         f1, f2 = ro.center, ls.center
         sum_dist = ro.radius() + ls.radius()
         center = ellipse_line_intersection(f1, f2, sum_dist, 0)
@@ -156,8 +162,10 @@ class ConvexTriangleRosette(RosetteGenerator):
 
 class ConvexTriangleLayout(RosetteLayout):
     """Places convex triangle rosettes between adjacent sub-arches.
-    For exactly 2 sub-windows, places one triangle.
-    For >2 sub-windows, places a triangle between each adjacent pair."""
+    For 2 sub-windows, places one triangle between the pair.
+    For 3 sub-windows, places one triangle spanning the outermost
+    sub-arches (leftmost and rightmost), skipping the middle pane.
+    For >3 sub-windows, places a triangle between each adjacent pair."""
 
     def place(self, outer_arch, sub_windows, generator, params,
               debug: Optional[DebugRecorder] = None) -> List[RosetteInstance]:
@@ -169,17 +177,30 @@ class ConvexTriangleLayout(RosetteLayout):
 
         mt = outer_arch[0].end
         instances = []
-        for i in range(n - 1):
-            left_sw = sub_windows[i]
-            right_sw = sub_windows[i + 1]
+
+        if n == 3:
+            # Single triangle spanning full width using outermost sub-arches
+            left_sw = sub_windows[0]
+            right_sw = sub_windows[-1]
             pt_left = left_sw.arch[len(left_sw.arch) // 2].start
             pt_right = right_sw.arch[len(right_sw.arch) // 2].start
             side_length = abs(pt_left.x - pt_right.x)
-            tag = f'pair_{i}_{i+1}'
             instances.append(
-                generator.generate_from_triangle(mt, pt_left, pt_right, side_length, tag,
-                                                  debug=debug, debug_group=f'convex_triangle_{i}')
+                generator.generate_from_triangle(mt, pt_left, pt_right, side_length, 'center',
+                                                  debug=debug, debug_group='convex_triangle')
             )
+        else:
+            for i in range(n - 1):
+                left_sw = sub_windows[i]
+                right_sw = sub_windows[i + 1]
+                pt_left = left_sw.arch[len(left_sw.arch) // 2].start
+                pt_right = right_sw.arch[len(right_sw.arch) // 2].start
+                side_length = abs(pt_left.x - pt_right.x)
+                tag = f'pair_{i}_{i+1}'
+                instances.append(
+                    generator.generate_from_triangle(mt, pt_left, pt_right, side_length, tag,
+                                                      debug=debug, debug_group=f'convex_triangle_{i}')
+                )
         return instances
 
 
