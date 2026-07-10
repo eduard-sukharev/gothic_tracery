@@ -16,7 +16,7 @@ import argparse
 import random
 import sys
 
-from .styles import resolve_window_params, build_window
+from .styles import resolve_window_params, build_window, _is_2_3_smooth
 from .renderers import SVGRenderer
 
 
@@ -67,7 +67,7 @@ def create_parser():
     parser.add_argument('-f', '--n-foils', type=int,
                         help='Foil count: 3, 4, 6, or 8 (circle); fixed 3 (triangle)')
     parser.add_argument('-s', '--n-subwindows', type=int,
-                        help='Lancets: 1 (single pane), 3, or any even number')
+                        help='Lancets: 2-3-smooth numbers (1, 2, 3, 4, 6, 8, 9, 12, ...); 1 = single pane')
     parser.add_argument('--n-cusps', type=int,
                         help='Cusps per pane (default: 3; 0 = none)')
     parser.add_argument('-o', '--output',
@@ -84,14 +84,20 @@ def create_parser():
     parser.add_argument('--foil-type', choices=['round', 'pointed'], default='round')
     parser.add_argument('--pointedness', type=float, default=1.15)
     parser.add_argument('--orientation', choices=['standing', 'lying'], default='standing')
+    parser.add_argument('--group-factor', type=int, choices=[2, 3],
+                        help='Grouping factor at each level (default: auto)')
+    parser.add_argument('--sub-rosette-type', choices=['circle', 'triangle'],
+                        help='Rosette type for sub-levels (default: same as root)')
+    parser.add_argument('--sub-n-foils', type=int,
+                        help='Foil count for sub-level rosettes')
     parser.add_argument('--debug', action='store_true',
                         help='Render construction geometry (circles, lines, labeled points)')
     return parser
 
 
-def main():
+def main(argv=None):
     parser = create_parser()
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     # ── Validate count ───────────────────────────────────────────────
     if args.count < 1:
@@ -122,6 +128,9 @@ def main():
                 pointedness=args.pointedness,
                 orientation=args.orientation,
                 n_cusps=args.n_cusps if args.n_cusps is not None else 3,
+                sub_rosette_type=args.sub_rosette_type,
+                sub_n_foils=args.sub_n_foils,
+                group_factor=args.group_factor,
                 randomize_missing=True,
                 rng=random,
             )
@@ -137,8 +146,12 @@ def main():
         print(f"Generating {fname} ...")
         print(_describe(kw))
 
+        sub_rt = kw.pop('sub_rosette_type', None)
+        sub_nf = kw.pop('sub_n_foils', None)
+        gf = kw.pop('group_factor', None)
         del kw['user_subwindows']
-        win = build_window(**kw, debug=args.debug)
+        win = build_window(**kw, sub_rosette_type=sub_rt, sub_n_foils=sub_nf,
+                           group_factor=gf, debug=args.debug)
         renderer.render(win, fname)
 
     print("\nDone.")

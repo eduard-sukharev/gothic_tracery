@@ -41,6 +41,12 @@ class ComposedWindow:
     outer_arch: List[Arc]
     children: List[Union[ComposedWindow, WindowPane]]
     rosette_instances: List[RosetteInstance]
+    sill_y: float = 0.0
+
+    @property
+    def arch(self) -> List[Arc]:
+        """Convenience alias for rosette-layout compatibility with WindowPane."""
+        return self.outer_arch
 
 
 WindowSpec = Union[ComposedWindow, WindowPane]

@@ -108,12 +108,7 @@ class SVGRenderer:
             # Draw outer arch
             p(root, path_svg(node.outer_arch, close=False), 'black', sw=0.025, cls='outer-arch')
 
-            # Draw rosette foils
-            for arc_data in win.rosette:
-                p(root, f"M {arc_data.start.x:.4f} {arc_data.start.y:.4f} {arc_svg(arc_data, long_way=True)}",
-                  '#666', sw=0.015, cls='foil')
-
-            # Draw rosette enclosing circle (for multi-foil rosettes without boundary arcs)
+            # Draw rosette enclosing circle BEFORE children (drawn behind)
             for inst in node.rosette_instances:
                 if inst.radius > 0.01 and not inst.boundary_arcs:
                     cx, cy, r = inst.center.x, inst.center.y, inst.radius
@@ -122,15 +117,30 @@ class SVGRenderer:
                          f"A {r:.4f} {r:.4f} 0 1 0 {cx-r:.4f} {cy:.4f}")
                     p(root, d, 'black', sw=0.025, cls='rosette-circle')
 
+            # Draw rosette foils from this node's rosette instances
+            for inst in node.rosette_instances:
+                for arc_data in inst.arcs:
+                    p(root, f"M {arc_data.start.x:.4f} {arc_data.start.y:.4f} "
+                            f"{arc_svg(arc_data, long_way=True)}",
+                      '#666', sw=0.015, cls='foil')
+
+            # Draw convex triangle boundary arcs
+            for inst in node.rosette_instances:
+                if inst.boundary_arcs:
+                    p(root, path_svg(inst.boundary_arcs),
+                      '#444', sw=0.02, cls='convex-triangle')
+
             # Recurse into children
             for child in node.children:
                 self._draw_node_thin(root, child, win)
 
-                # Mullions between siblings (always start from y=0 so translated
-                # panes' base points connect to adjacent panes)
-                if isinstance(child, WindowPane) and child != node.children[-1]:
-                    l(root, child.x_right, 0.0,
-                      child.x_right, child.sill_y, stroke='#444', sw=0.02)
+                # Mullions between ANY siblings (base_y = arch start y)
+                if child != node.children[-1]:
+                    right_x = (child.x_right if isinstance(child, WindowPane)
+                               else child.x_right)
+                    base_y = node.outer_arch[0].start.y
+                    l(root, right_x, base_y,
+                      right_x, child.sill_y, stroke='#444', sw=0.02)
 
         elif isinstance(node, WindowPane):
             # Draw arch
@@ -141,13 +151,6 @@ class SVGRenderer:
                 for a in cusp_arcs:
                     p(root, f"M {a.start.x:.4f} {a.start.y:.4f} {arc_svg(a, a.long_way)}",
                       '#555', sw=0.015, cls='cusp')
-
-        # Draw convex triangle boundary arcs from this ComposedWindow's rosettes
-        if isinstance(node, ComposedWindow):
-            for inst in node.rosette_instances:
-                if inst.boundary_arcs:
-                    p(root, path_svg(inst.boundary_arcs),
-                      '#444', sw=0.02, cls='convex-triangle')
 
     def _render_debug(self, root, win):
         di = win.debug_info

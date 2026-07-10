@@ -74,14 +74,16 @@ class CentralRosetteLayout(RosetteLayout):
             ls = sub_windows[-1].arch[0]  # right pane's left arc (n=2)
         f1, f2 = ro.center, ls.center
         sum_dist = ro.radius() + ls.radius()
-        center = ellipse_line_intersection(f1, f2, sum_dist, 0)
+        # Vertical line through the midpoint of this level's outer arch
+        ax = (outer_arch[0].start.x + outer_arch[-1].end.x) / 2.0
+        center = ellipse_line_intersection(f1, f2, sum_dist, ax)
         if debug:
             debug.point('f1', f1, 'rosette_layout')
             debug.point('f2', f2, 'rosette_layout')
             debug.line(f1, f2, 'rosette_layout')
         if center is None:
             width = abs(outer_arch[0].start.x - outer_arch[-1].end.x)
-            center = Point(0, -width * 0.3)
+            center = Point(ax, -width * 0.3)
         if debug:
             debug.point('center', center, 'rosette_layout')
         r_circle = ro.radius() - center.dist(ro.center)
