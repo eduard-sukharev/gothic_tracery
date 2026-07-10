@@ -5,7 +5,7 @@ high-level parameters.
 
 import sys
 from typing import List, Tuple, Optional
-from .geometry import Point, Arc, generate_pane_cusps
+from .geometry import Point, Arc, circle_intersection, generate_pane_cusps
 from .debug import DebugRecorder
 from .types import WindowGeometry, ComposedWindow, WindowPane
 from .shapes import ArchShape, PointedArch
@@ -178,11 +178,24 @@ def build_window(width=4.0, height=6.0, excess=1.0,
 
     # ── Build child panes or windows ──────────────────────────────────────
     if n_subwindows == 0:
-        # Single leaf pane with cusps
+        # Single leaf pane — no cusps, just left/right triangle boundary arcs
+        span = width
+        q1, q2 = circle_intersection(pL, span, pR, span)
+        tip_tri = q1 if q1.y < q2.y else q2
+        pane_arch = [Arc(pL, pR, tip_tri, long_way=False),
+                     Arc(tip_tri, pL, pR, long_way=False)]
+        if debug_recorder.active:
+            # Lower construction arc (pL→pR centered at tip_tri) for future cusp alignment
+            debug_recorder.circle(tip_tri, span, 'pane_arch_lower')
+            debug_recorder.line(pL, pR, 'pane_arch_lower')
+            debug_recorder.arc(pL, pR, tip_tri, 'pane_arch_lower')
+            debug_recorder.point('tip_tri', tip_tri, 'pane_arch_lower')
         pane = WindowPane(
             x_left=-hw, x_right=hw,
-            arch=outer_arch,
-            cutouts=generate_pane_cusps(outer_arch, -hw, hw, n_cusps),
+            arch=pane_arch,
+            cutouts=generate_pane_cusps(pane_arch, -hw, hw, n_cusps,
+                                         debug=debug_recorder,
+                                         debug_group='cusps'),
             sill_y=height,
         )
         children = [pane]
@@ -193,9 +206,17 @@ def build_window(width=4.0, height=6.0, excess=1.0,
         for i in range(n_subwindows):
             x_left = -hw + i * sw_width
             x_right = x_left + sw_width
-            sw_arch = sub_arch_shape.compute(
-                Point(x_left, 0), Point(x_right, 0), excess,
-                debug=debug_recorder, debug_group=f'sub_arch_{i}')
+            span = sw_width
+            q1, q2 = circle_intersection(Point(x_left, 0), span, Point(x_right, 0), span)
+            tip_tri = q1 if q1.y < q2.y else q2
+            sw_arch = [Arc(Point(x_left, 0), Point(x_right, 0), tip_tri, long_way=False),
+                       Arc(tip_tri, Point(x_left, 0), Point(x_right, 0), long_way=False)]
+            if debug_recorder.active:
+                grp = f'sub_arch_{i}'
+                debug_recorder.circle(tip_tri, span, grp)
+                debug_recorder.line(Point(x_left, 0), Point(x_right, 0), grp)
+                debug_recorder.arc(Point(x_left, 0), Point(x_right, 0), tip_tri, grp)
+                debug_recorder.point('tip_tri', tip_tri, grp)
             children.append(WindowPane(
                 x_left=x_left, x_right=x_right,
                 arch=sw_arch,

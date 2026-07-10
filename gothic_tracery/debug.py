@@ -33,10 +33,22 @@ class DebugLine:
 
 
 @dataclass
+class DebugArc:
+    sx: float
+    sy: float
+    ex: float
+    ey: float
+    cx: float
+    cy: float
+    color: str
+
+
+@dataclass
 class DebugInfo:
     points: List[DebugPoint] = field(default_factory=list)
     circles: List[DebugCircle] = field(default_factory=list)
     lines: List[DebugLine] = field(default_factory=list)
+    arcs: List[DebugArc] = field(default_factory=list)
 
 
 DEBUG_COLORS = [
@@ -55,6 +67,7 @@ class DebugRecorder:
         self.points = []
         self.circles = []
         self.lines = []
+        self.arcs = []
         self._color_map = {}
         self._color_idx = 0
 
@@ -76,8 +89,14 @@ class DebugRecorder:
         color = self._get_color(group)
         self.lines.append(DebugLine(p1.x, p1.y, p2.x, p2.y, color))
 
+    def arc(self, p1, p2, center, group: str = 'default'):
+        if not self.active:
+            return
+        color = self._get_color(group)
+        self.arcs.append(DebugArc(p1.x, p1.y, p2.x, p2.y, center.x, center.y, color))
+
     def to_debug_info(self) -> DebugInfo:
-        return DebugInfo(points=self.points, circles=self.circles, lines=self.lines)
+        return DebugInfo(points=self.points, circles=self.circles, lines=self.lines, arcs=self.arcs)
 
     def _get_color(self, group: str) -> str:
         if group not in self._color_map:

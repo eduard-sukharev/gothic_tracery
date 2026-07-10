@@ -240,7 +240,8 @@ def _solve_trefoil_circles(
 
     def _compute_Ct(r):
         d = side_length - r
-        dy_sq = d * d - pt_left.x * pt_left.x
+        half = side_length / 2.0
+        dy_sq = d * d - half * half
         if dy_sq <= 0:
             return None
         return Point(cx, pt_left.y - math.sqrt(dy_sq))
@@ -250,11 +251,7 @@ def _solve_trefoil_circles(
         i1, i2 = circle_intersection(pt_right, d, mt, d)
         if abs(i1.x) < 1e-12 and abs(i1.y) < 1e-12:
             return None
-        if i1.x < cx:
-            return i1
-        elif i2.x < cx:
-            return i2
-        return i1
+        return i1 if i1.dist(pt_left) < i2.dist(pt_left) else i2
 
     epsilon = 1e-12
     lo, hi = epsilon, side_length * 0.49

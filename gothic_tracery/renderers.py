@@ -106,7 +106,7 @@ class SVGRenderer:
 
         if isinstance(node, ComposedWindow):
             # Draw outer arch
-            p(root, path_svg(node.outer_arch), 'black', sw=0.025, cls='outer-arch')
+            p(root, path_svg(node.outer_arch, close=False), 'black', sw=0.025, cls='outer-arch')
 
             # Draw rosette foils
             for arc_data in win.rosette:
@@ -167,6 +167,20 @@ class SVGRenderer:
         for line in di.lines:
             l(root, line.x1, line.y1, line.x2, line.y2,
               stroke=line.color, sw=0.008, dash='0.06,0.08', cls='debug-line')
+
+        # ── Construction arcs (dotted) ───────────────────────────────────
+        for arc in di.arcs:
+            dx = arc.sx - arc.cx
+            dy = arc.sy - arc.cy
+            r = math.hypot(dx, dy)
+            a1 = math.atan2(arc.sy - arc.cy, arc.sx - arc.cx)
+            a2 = math.atan2(arc.ey - arc.cy, arc.ex - arc.cx)
+            cw_span = (a2 - a1) % (2 * math.pi)
+            if cw_span <= math.pi:
+                d = f"M {arc.sx:.4f} {arc.sy:.4f} A {r:.4f} {r:.4f} 0 0 1 {arc.ex:.4f} {arc.ey:.4f}"
+            else:
+                d = f"M {arc.sx:.4f} {arc.sy:.4f} A {r:.4f} {r:.4f} 0 0 0 {arc.ex:.4f} {arc.ey:.4f}"
+            p(root, d, stroke=arc.color, sw=0.008, dash='0.06,0.08', cls='debug-arc')
 
         # ── Point labels ─────────────────────────────────────────────────
         for pt in di.points:
