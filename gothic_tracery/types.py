@@ -58,11 +58,11 @@ class WindowGeometry:
     width: float
     height: float
     root: ComposedWindow
-
-    # Convenience — kept for backward-compatible access
     outer_arch: List[Arc]
     circle_center: Point
     circle_radius: float
     rosette: List[Arc]
     rosette_instances: List[RosetteInstance]
+    excess: float = 1.0
+    thickness: float = 0.0
     debug_info: Optional[DebugInfo] = None

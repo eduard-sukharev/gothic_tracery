@@ -363,6 +363,30 @@ def convex_triangle_rosette(
     return boundaries, foils, center, radius
 
 
+def offset_point(p: Point, center: Point, delta: float) -> Point:
+    """Move p radially outward from center by delta."""
+    d = center.dist(p)
+    if d < 1e-12:
+        return Point(p.x + delta, p.y)
+    return Point(p.x + delta * (p.x - center.x) / d,
+                 p.y + delta * (p.y - center.y) / d)
+
+
+def offset_arc(arc: Arc, delta: float) -> Arc:
+    """Return a parallel arc offset radially by delta (positive = outward)."""
+    r = arc.radius()
+    new_r = max(0.001, r + delta)
+    # Scale start/end points radially from center
+    new_start = offset_point(arc.start, arc.center, delta)
+    new_end = offset_point(arc.end, arc.center, delta)
+    return Arc(new_start, arc.center, new_end, arc.long_way)
+
+
+def offset_arch_arcs(arcs: List[Arc], delta: float) -> List[Arc]:
+    """Offset every arc in an arch (list of arcs) by delta."""
+    return [offset_arc(a, delta) for a in arcs]
+
+
 def multi_foil_rosette(center: Point, radius: float, n: int,
                        foil_type='round', pointedness=1.15, orientation='standing',
                        debug: Optional[DebugRecorder] = None,

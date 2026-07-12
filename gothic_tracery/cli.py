@@ -90,6 +90,8 @@ def create_parser():
                         help='Rosette type for sub-levels (default: same as root)')
     parser.add_argument('--sub-n-foils', type=int,
                         help='Foil count for sub-level rosettes')
+    parser.add_argument('--thickness', type=float, default=0.08,
+                        help='Stone border thickness (default: 0.08; 0 = thin mode)')
     parser.add_argument('--debug', action='store_true',
                         help='Render construction geometry (circles, lines, labeled points)')
     return parser
@@ -151,7 +153,8 @@ def main(argv=None):
         gf = kw.pop('group_factor', None)
         del kw['user_subwindows']
         win = build_window(**kw, sub_rosette_type=sub_rt, sub_n_foils=sub_nf,
-                           group_factor=gf, debug=args.debug, rng=random)
+                           group_factor=gf, thickness=args.thickness,
+                           debug=args.debug, rng=random)
         renderer.render(win, fname)
 
     print("\nDone.")

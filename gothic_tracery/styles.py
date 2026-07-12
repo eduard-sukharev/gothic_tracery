@@ -453,6 +453,7 @@ def build_window(width=4.0, height=6.0, excess=1.0,
                  rosette_type='circle',
                  sub_rosette_type=None, sub_n_foils=None,
                  group_factor=None,
+                 thickness=0.0,
                  debug=False,
                  rng=None):
     """
@@ -513,6 +514,8 @@ def build_window(width=4.0, height=6.0, excess=1.0,
             circle_radius=0.01,
             rosette=[],
             rosette_instances=[],
+            excess=excess,
+            thickness=thickness,
             debug_info=debug_recorder.to_debug_info(),
         )
 
@@ -580,6 +583,8 @@ def build_window(width=4.0, height=6.0, excess=1.0,
         circle_radius=r_circle,
         rosette=rosette_arcs,
         rosette_instances=root.rosette_instances,
+        excess=excess,
+        thickness=thickness,
         debug_info=debug_recorder.to_debug_info(),
     )
 

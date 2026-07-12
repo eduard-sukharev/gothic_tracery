@@ -6,7 +6,7 @@ import math
 import xml.etree.ElementTree as ET
 from typing import List
 
-from .geometry import Point, Arc
+from .geometry import Point, Arc, pointed_arch, circle_intersection, offset_point
 from .types import WindowGeometry, ComposedWindow, WindowPane
 
 
@@ -40,9 +40,101 @@ def path_svg(arcs: List[Arc], close=True) -> str:
 
 
 def _arch_tip(arcs):
-    """Return the apex point of an arch — the shared endpoint of the
-    two innermost arcs."""
     return arcs[len(arcs) // 2].start
+
+
+def _circle_arc_svg(cx, cy, r, from_angle, to_angle, ccw=False):
+    """Return SVG arc string for a circular arc from from_angle to to_angle."""
+    sx = cx + r * math.cos(from_angle)
+    sy = cy + r * math.sin(from_angle)
+    ex = cx + r * math.cos(to_angle)
+    ey = cy + r * math.sin(to_angle)
+    sweep = 1 if ccw else 0
+    large = 0
+    return (f"A {r:.4f} {r:.4f} 0 {large} {sweep} {ex:.4f} {ey:.4f}")
+
+
+def _offset_triangle_boundary(boundaries, delta):
+    """Offset a closed triangle of 3 boundary arcs by delta (true perpendicular).
+
+    Keeps the original arc centers, adjusts radii by delta, and recomputes
+    each vertex as the intersection of the two offset circles meeting there
+    — same technique as _offset_arch_continuous but for 3 arcs.
+    """
+    r = boundaries[0].radius()
+    r_new = r + delta
+    c0 = boundaries[0].center  # top vertex (mT)
+    c1 = boundaries[1].center  # left vertex (pL)
+    c2 = boundaries[2].center  # right vertex (pR)
+
+    def _pick(q1, q2, ref):
+        return q1 if q1.dist(ref) < q2.dist(ref) else q2
+
+    v0, tmp0 = circle_intersection(c1, r_new, c2, r_new)
+    v1, tmp1 = circle_intersection(c2, r_new, c0, r_new)
+    v2, tmp2 = circle_intersection(c0, r_new, c1, r_new)
+
+    v0 = _pick(v0, tmp0, c0)
+    v1 = _pick(v1, tmp1, c1)
+    v2 = _pick(v2, tmp2, c2)
+
+    return [
+        Arc(v1, c0, v2, boundaries[0].long_way),
+        Arc(v2, c1, v0, boundaries[1].long_way),
+        Arc(v0, c2, v1, boundaries[2].long_way),
+    ]
+
+
+def _offset_arch_continuous(arcs, delta):
+    """Offset a pointed arch by delta, producing a continuous offset arch.
+
+    Keeps the original arc centers, adjusts radii by delta, and recomputes
+    the tip as the intersection of the two offset circles.  This gives
+    true perpendicular offsets without creating a gap at the tip.
+    """
+    left, right = arcs
+    mL = right.center
+    mR = left.center
+    r_new = left.radius() + delta
+    q1, q2 = circle_intersection(mL, r_new, mR, r_new)
+    tip = q1 if q1.y < q2.y else q2
+    new_pL = offset_point(left.start, mR, delta)
+    new_pR = offset_point(right.end, mL, delta)
+    return [Arc(new_pL, mR, tip, left.long_way),
+            Arc(tip, mL, new_pR, right.long_way)]
+
+
+def _build_frame_path(x_left, x_right, base_y, sill_y, excess,
+                       outer_delta, inner_delta):
+    """Build an evenodd-filled SVG path for a structural frame band.
+
+    The band is bounded by an outer offset arch (offset outward by outer_delta)
+    and an inner offset arch (offset inward by inner_delta), connected by
+    vertical side walls at x_left and x_right, and a sill at sill_y.
+    Offsets are true perpendicular via _offset_arch_continuous.
+    """
+    center_arch = pointed_arch(Point(x_left, base_y), Point(x_right, base_y), excess)
+    outer = _offset_arch_continuous(center_arch, outer_delta)
+    inner = _offset_arch_continuous(center_arch, inner_delta)
+
+    parts = [f"M {outer[0].start.x:.4f} {outer[0].start.y:.4f}"]
+    for a in outer:
+        parts.append(arc_svg(a))
+    parts.append(f"L {outer[-1].end.x:.4f} {sill_y:.4f}")
+    parts.append(f"L {outer[0].start.x:.4f} {sill_y:.4f}")
+    parts.append(f"L {outer[0].start.x:.4f} {outer[0].start.y:.4f}")
+
+    parts.append(f"L {inner[0].start.x:.4f} {inner[0].start.y:.4f}")
+    parts.append(f"L {inner[0].start.x:.4f} {sill_y:.4f}")
+    parts.append(f"L {inner[-1].end.x:.4f} {sill_y:.4f}")
+    parts.append(f"L {inner[-1].end.x:.4f} {inner[-1].end.y:.4f}")
+    rev = list(reversed(inner))
+    for a in rev:
+        rev_arc = Arc(a.end, a.center, a.start, a.long_way)
+        parts.append(arc_svg(rev_arc))
+    parts.append("Z")
+
+    return " ".join(parts)
 
 
 # ─── SVGRenderer ──────────────────────────────────────────────────────────
@@ -51,7 +143,10 @@ class SVGRenderer:
     """Produces SVG output from window geometry."""
 
     def render(self, win, output_path):
-        self._render_thin(win, output_path)
+        if win.thickness > 0:
+            self._render_thick(win, output_path)
+        else:
+            self._render_thin(win, output_path)
 
     def _make_root(self, win):
         margin = 0.5
@@ -90,7 +185,6 @@ class SVGRenderer:
 
         self._draw_node_thin(root, win.root, win)
 
-        # Outer walls and sill at root level
         l(root, -hw, 0, -hw, sill_y, stroke='black', sw=0.025)
         l(root, hw, 0, hw, sill_y, stroke='black', sw=0.025)
         l(root, -hw, sill_y, hw, sill_y, stroke='black', sw=0.025)
@@ -105,10 +199,8 @@ class SVGRenderer:
         l = self._line
 
         if isinstance(node, ComposedWindow):
-            # Draw outer arch
             p(root, path_svg(node.outer_arch, close=False), 'black', sw=0.025, cls='outer-arch')
 
-            # Draw rosette enclosing circle BEFORE children (drawn behind)
             for inst in node.rosette_instances:
                 if inst.radius > 0.01 and not inst.boundary_arcs:
                     cx, cy, r = inst.center.x, inst.center.y, inst.radius
@@ -117,40 +209,144 @@ class SVGRenderer:
                          f"A {r:.4f} {r:.4f} 0 1 0 {cx-r:.4f} {cy:.4f}")
                     p(root, d, 'black', sw=0.025, cls='rosette-circle')
 
-            # Draw rosette foils from this node's rosette instances
-            for inst in node.rosette_instances:
                 for arc_data in inst.arcs:
                     p(root, f"M {arc_data.start.x:.4f} {arc_data.start.y:.4f} "
                             f"{arc_svg(arc_data, long_way=True)}",
                       '#666', sw=0.015, cls='foil')
 
-            # Draw convex triangle boundary arcs
-            for inst in node.rosette_instances:
                 if inst.boundary_arcs:
                     p(root, path_svg(inst.boundary_arcs),
                       '#444', sw=0.02, cls='convex-triangle')
 
-            # Recurse into children
             for child in node.children:
                 self._draw_node_thin(root, child, win)
 
-                # Mullions between ANY siblings (base_y = arch start y)
                 if child != node.children[-1]:
-                    right_x = (child.x_right if isinstance(child, WindowPane)
-                               else child.x_right)
+                    right_x = child.x_right
                     base_y = node.outer_arch[0].start.y
                     l(root, right_x, base_y,
                       right_x, child.sill_y, stroke='#444', sw=0.02)
 
         elif isinstance(node, WindowPane):
-            # Draw arch
             p(root, path_svg(node.arch, close=False), '#444', sw=0.02, cls='sub-arch')
 
-            # Draw cusps
             for cusp_arcs in node.cutouts:
                 for a in cusp_arcs:
                     p(root, f"M {a.start.x:.4f} {a.start.y:.4f} {arc_svg(a, a.long_way)}",
                       '#555', sw=0.015, cls='cusp')
+
+    # ── Thick mode — filled stone frames with offset paths ───────────────
+
+    def _render_thick(self, win, output_path):
+        root, hw, sill_y = self._make_root(win)
+        p = self._path
+
+        self._draw_node_thick(root, win.root, win, level=0)
+
+        self._render_debug(root, win)
+
+        ET.ElementTree(root).write(output_path, encoding='utf-8', xml_declaration=True)
+        print(f"  -> {output_path}")
+
+    def _draw_node_thick(self, root, node, win, level=0):
+        p = self._path
+        t = win.thickness
+
+        if isinstance(node, ComposedWindow):
+            base_y = node.outer_arch[0].start.y
+
+            # Root level uses asymmetric offset (full t outward, t/2 inward)
+            if level == 0:
+                outer_delta = t
+                inner_delta = -t * 0.5
+            else:
+                outer_delta = t * 0.5
+                inner_delta = -t * 0.5
+
+            frame_d = _build_frame_path(
+                node.x_left, node.x_right, base_y, node.sill_y,
+                win.excess, outer_delta, inner_delta
+            )
+            p(root, frame_d, stroke='none', fill='#333', fill_rule='evenodd',
+              cls=f'composed-frame-l{level}')
+
+            # Draw rosette elements inside the inner opening
+            for inst in node.rosette_instances:
+                if inst.radius > 0.01 and not inst.boundary_arcs:
+                    cx, cy, r = inst.center.x, inst.center.y, inst.radius
+                    t_ros = t * 0.5
+                    outer_r = r + t_ros
+                    inner_r = r - t_ros
+                    d = (f"M {cx-outer_r:.4f} {cy:.4f} "
+                         f"A {outer_r:.4f} {outer_r:.4f} 0 1 0 {cx+outer_r:.4f} {cy:.4f} "
+                         f"A {outer_r:.4f} {outer_r:.4f} 0 1 0 {cx-outer_r:.4f} {cy:.4f} "
+                         f"M {cx-inner_r:.4f} {cy:.4f} "
+                         f"A {inner_r:.4f} {inner_r:.4f} 0 1 1 {cx+inner_r:.4f} {cy:.4f} "
+                         f"A {inner_r:.4f} {inner_r:.4f} 0 1 1 {cx-inner_r:.4f} {cy:.4f}")
+                    p(root, d, stroke='none', fill='#333', fill_rule='evenodd', cls='rosette-circle')
+
+                for arc_data in inst.arcs:
+                    p(root, f"M {arc_data.start.x:.4f} {arc_data.start.y:.4f} "
+                            f"{arc_svg(arc_data, long_way=True)}",
+                      '#666', sw=0.012, cls='foil')
+
+                if inst.boundary_arcs:
+                    t_ros = t * 0.5
+                    outer = _offset_triangle_boundary(inst.boundary_arcs, t_ros)
+                    inner = _offset_triangle_boundary(inst.boundary_arcs, -t_ros)
+                    outer_parts = [f"M {outer[0].start.x:.4f} {outer[0].start.y:.4f}"]
+                    for a in outer:
+                        outer_parts.append(arc_svg(a))
+                    inner_parts = [f"M {inner[0].start.x:.4f} {inner[0].start.y:.4f}"]
+                    for a in reversed(inner):
+                        rev = Arc(a.end, a.center, a.start, a.long_way)
+                        inner_parts.append(arc_svg(rev))
+                    p(root, " ".join(outer_parts + inner_parts + ["Z"]),
+                      stroke='none', fill='#333', fill_rule='evenodd',
+                      cls='convex-triangle-ring')
+
+            # Recurse into children
+            for child in node.children:
+                self._draw_node_thick(root, child, win, level + 1)
+
+                # Mullions between siblings at this level
+                if child != node.children[-1]:
+                    right_x = child.x_right
+                    t_mull = t * 0.5
+                    p(root, f"M {right_x:.4f} {base_y:.4f} "
+                            f"L {right_x:.4f} {child.sill_y:.4f}",
+                      stroke='#333', fill='none', sw=t_mull, cls='mullion')
+
+        elif isinstance(node, WindowPane):
+            base_y = node.arch[0].start.y
+            sill_y = node.sill_y
+
+            half = t * 0.5
+            frame_d = _build_frame_path(
+                node.x_left, node.x_right, base_y, sill_y,
+                win.excess, half, -half
+            )
+
+            # Cusps from inner offset arch (continuous perpendicular offset)
+            from .geometry import generate_pane_cusps
+            pane_center = pointed_arch(Point(node.x_left, base_y), Point(node.x_right, base_y), win.excess)
+            inner_arch = _offset_arch_continuous(pane_center, -half)
+            inner_cusps = generate_pane_cusps(inner_arch, node.x_left, node.x_right,
+                                               len(node.cutouts) if node.cutouts else 0)
+
+            parts = [frame_d]
+            for cusp_group in inner_cusps:
+                if not cusp_group:
+                    continue
+                cusp_parts = [f"M {cusp_group[0].start.x:.4f} {cusp_group[0].start.y:.4f}"]
+                for a in cusp_group:
+                    cusp_parts.append(arc_svg(a, a.long_way))
+                cusp_parts.append("Z")
+                parts.append(" ".join(cusp_parts))
+
+            d = " ".join(parts)
+            p(root, d, stroke='none', fill='#333', fill_rule='evenodd',
+              cls=f'pane-frame-l{level}')
 
     def _render_debug(self, root, win):
         di = win.debug_info
@@ -159,7 +355,6 @@ class SVGRenderer:
         p = self._path
         l = self._line
 
-        # ── Construction circles (dotted) ────────────────────────────────
         for circ in di.circles:
             cx, cy, r = circ.cx, circ.cy, circ.r
             d = (f"M {cx-r:.4f} {cy:.4f} "
@@ -167,12 +362,10 @@ class SVGRenderer:
                  f"A {r:.4f} {r:.4f} 0 1 0 {cx-r:.4f} {cy:.4f}")
             p(root, d, stroke=circ.color, sw=0.008, dash='0.06,0.08', cls='debug-circle')
 
-        # ── Construction lines (dotted) ──────────────────────────────────
         for line in di.lines:
             l(root, line.x1, line.y1, line.x2, line.y2,
               stroke=line.color, sw=0.008, dash='0.06,0.08', cls='debug-line')
 
-        # ── Construction arcs (dotted) ───────────────────────────────────
         for arc in di.arcs:
             dx = arc.sx - arc.cx
             dy = arc.sy - arc.cy
@@ -186,7 +379,6 @@ class SVGRenderer:
                 d = f"M {arc.sx:.4f} {arc.sy:.4f} A {r:.4f} {r:.4f} 0 0 0 {arc.ex:.4f} {arc.ey:.4f}"
             p(root, d, stroke=arc.color, sw=0.008, dash='0.06,0.08', cls='debug-arc')
 
-        # ── Point labels ─────────────────────────────────────────────────
         for pt in di.points:
             s = 0.02
             x, y = pt.x, pt.y
