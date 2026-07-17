@@ -4,7 +4,7 @@ Pure math, no I/O or rendering concerns.
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
 from .debug import DebugRecorder
@@ -24,6 +24,7 @@ class Arc:
     center: Point
     end: Point
     long_way: bool = True
+    sweep: Optional[int] = field(default=None, compare=False)  # SVG sweep flag (0=CW, 1=CCW); overrides long_way heuristics
     def radius(self) -> float:
         r = self.center.dist(self.start)
         if r < 1e-10:
@@ -388,54 +389,106 @@ def offset_arch_arcs(arcs: List[Arc], delta: float) -> List[Arc]:
 
 
 def multi_foil_rosette(center: Point, radius: float, n: int,
-                       foil_type='round', pointedness=1.15, orientation='standing',
+                       foil_radius_ratio: float = 0.5,
+                       orientation: str = 'standing',
                        debug: Optional[DebugRecorder] = None,
                        debug_group: str = 'rosette') -> List[Arc]:
     """
-    Generate multi-foil rosette.
+    Generate multi-foil rosette using inscribed-polygon construction.
+
+    Each foil circle is tangent to the rosette circle: its center lies on the
+    line from the rosette center to a polygon vertex, at distance
+    (R - r_foil) from the rosette center, where r_foil = foil_radius_ratio * R.
+    The outer (long) arc of each foil circle between its two neighboring
+    intersection points forms one foil lobe.
+
+    When foil_radius_ratio = 0.5 (default), each foil circle passes through
+    the rosette center, adjacent circles intersect there and at one other
+    point.  Larger values (max 1.0) produce wider foils, smaller values
+    narrower foils.
     """
-    alpha = 2*math.pi/n
-    r_foil = math.sin(alpha/2)/(1+math.sin(alpha/2))*radius
-    off = -math.pi/2 if orientation == 'standing' else -math.pi/2 + alpha/2
-    arcs = []
+    if n < 3:
+        return []
+
+    alpha = 2 * math.pi / n
+    off = -math.pi / 2 if orientation == 'standing' else -math.pi / 2 + alpha / 2
+
+    # Cap foil_radius_ratio so adjacent foil circles at least touch.
+    # Minimum ratio for tangency between adjacent circles:
+    #   2 * (R - r_foil) * sin(pi/n) = 2 * r_foil  →  r_foil/R = sin(pi/n) / (1 + sin(pi/n))
+    # Small epsilon ensures robust circle intersection at the minimum.
+    _EPS = 1e-12
+    min_ratio = math.sin(math.pi / n) / (1 + math.sin(math.pi / n)) + _EPS
+    effective_ratio = max(foil_radius_ratio, min_ratio)
+
+    r_foil = effective_ratio * radius
+    d_center = max(0.0, radius - r_foil)  # distance from C to foil center
 
     if debug:
         debug.point('center', center, debug_group)
         debug.circle(center, radius, debug_group)
 
+    # 1. Polygon vertices on the rosette circle
+    vertices = []
     for i in range(n):
-        ang = i*alpha + off
-        fc = Point(center.x + (radius-r_foil)*math.cos(ang),
-                   center.y + (radius-r_foil)*math.sin(ang))
-
-        d = center.dist(fc)
-        if d <= 0 or d <= r_foil:
-            continue
-
-        tangent_len = math.sqrt(d*d - r_foil*r_foil)
-        theta = math.atan2(fc.y-center.y, fc.x-center.x)
-        phi = math.atan2(r_foil, tangent_len)
-
-        a = Point(center.x + tangent_len*math.cos(theta-phi),
-                  center.y + tangent_len*math.sin(theta-phi))
-        b = Point(center.x + tangent_len*math.cos(theta+phi),
-                  center.y + tangent_len*math.sin(theta+phi))
-
+        ang = i * alpha + off
+        v = Point(center.x + radius * math.cos(ang),
+                  center.y + radius * math.sin(ang))
+        vertices.append(v)
         if debug:
-            tag = f'f{i}'
-            debug.point(f'{tag}_fc', fc, debug_group)
-            debug.point(f'{tag}_a', a, debug_group)
-            debug.point(f'{tag}_b', b, debug_group)
+            debug.line(center, v, debug_group)
+            debug.point(f'v{i}', v, debug_group)
+
+    # 2. Foil circle centers — on the C→vertex line at distance (R - r_foil)
+    #    from C, so each foil circle is internally tangent to the rosette.
+    foil_centers = []
+    for i, v in enumerate(vertices):
+        dx = v.x - center.x
+        dy = v.y - center.y
+        nv = math.hypot(dx, dy)
+        if nv < 1e-12:
+            fc = Point(center.x, center.y)
+        else:
+            fc = Point(center.x + d_center * dx / nv,
+                       center.y + d_center * dy / nv)
+        foil_centers.append(fc)
+        if debug:
+            debug.point(f'fc{i}', fc, debug_group)
             debug.circle(fc, r_foil, debug_group)
 
-        if foil_type == 'round':
-            arcs.append(Arc(a, fc, b))
-        else:
-            mp = Point(fc.x + pointedness*(fc.x-a.x), fc.y + pointedness*(fc.y-a.y))
-            md = Point(fc.x + pointedness*(fc.x-b.x), fc.y + pointedness*(fc.y-b.y))
-            rp, rd = mp.dist(a), md.dist(b)
-            t1, t2 = circle_intersection(mp, rp, md, rd)
-            tip = t1 if center.dist(t1) < center.dist(t2) else t2
-            arcs.append(Arc(a, mp, tip))
-            arcs.append(Arc(tip, md, b))
+    # 3. Intersection points between adjacent foil circles.
+    #    P_i = intersection of circles i and (i+1), other than center.
+    intersection_points = []
+    for i in range(n):
+        j = (i + 1) % n
+        p1, p2 = circle_intersection(foil_centers[i], r_foil,
+                                      foil_centers[j], r_foil)
+        p = p1 if p1.dist(center) > p2.dist(center) else p2
+        intersection_points.append(p)
+        if debug:
+            debug.point(f'P{i}', p, debug_group)
+
+    if not intersection_points:
+        return []
+
+    # 4. Foil arcs: outer arc of each circle between its two neighbors.
+    #    Compute the SVG sweep flag directly: choose the direction that passes
+    #    through the vertex (away from the rosette center).
+    arcs = []
+    for i in range(n):
+        prev_i = (i - 1) % n
+        center = foil_centers[i]
+        start = intersection_points[prev_i]
+        end = intersection_points[i]
+        vertex = vertices[i]
+        a_start = math.atan2(start.y - center.y, start.x - center.x)
+        a_end = math.atan2(end.y - center.y, end.x - center.x)
+        a_v = math.atan2(vertex.y - center.y, vertex.x - center.x)
+        span_ccw = (a_end - a_start) % (2 * math.pi)
+        a_v_rel = (a_v - a_start) % (2 * math.pi)
+        # If the vertex lies in the CCW (increasing-math-angle) range,
+        # use SVG sweep=1 (CCW on screen), otherwise sweep=0 (CW on screen).
+        sweep = 1 if a_v_rel <= span_ccw else 0
+        arcs.append(Arc(start, center, end, long_way=True, sweep=sweep))
+
     return arcs

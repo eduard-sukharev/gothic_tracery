@@ -48,14 +48,15 @@ def _make_rosette_tools(cfg: Optional[Dict[str, Any]]):
     n_foils = cfg.get('n_foils', 3)
     if n_foils <= 0:
         return None, None
-    foil_type = cfg.get('foil_type', 'round')
-    pointedness = cfg.get('pointedness', 1.15)
     orientation = cfg.get('orientation', 'standing')
+    foil_radius_ratio = cfg.get('foil_radius_ratio', 0.5)
 
     if rtype == 'triangle':
-        return (ConvexTriangleRosette(n_foils, foil_type, pointedness, orientation),
+        return (ConvexTriangleRosette(n_foils, foil_radius_ratio=foil_radius_ratio,
+                                       orientation=orientation),
                 ConvexTriangleLayout())
-    return (MultiFoilRosette(n_foils, foil_type, pointedness, orientation),
+    return (MultiFoilRosette(n_foils, foil_radius_ratio=foil_radius_ratio,
+                              orientation=orientation),
             CentralRosetteLayout())
 
 
@@ -66,25 +67,24 @@ def _ros_cfg_defaults(cfg: Optional[Dict]) -> Optional[Dict]:
     return {
         'type': cfg.get('type', 'circle'),
         'n_foils': cfg.get('n_foils', 3),
-        'foil_type': cfg.get('foil_type', 'round'),
-        'pointedness': cfg.get('pointedness', 1.15),
+        'foil_radius_ratio': cfg.get('foil_radius_ratio', 0.5),
         'orientation': cfg.get('orientation', 'standing'),
     }
 
 
-def _random_rosette_cfg(rng, pointedness=1.15, foil_type='round', orientation='standing'):
+def _random_rosette_cfg(rng, foil_radius_ratio=0.5, orientation='standing'):
     """Generate a random rosette config dict for a single level."""
     rtype = rng.choice(['circle', 'triangle'])
     if rtype == 'triangle':
         return {
             'type': 'triangle', 'n_foils': 3,
-            'foil_type': 'round', 'pointedness': pointedness,
+            'foil_radius_ratio': foil_radius_ratio,
             'orientation': 'standing',
         }
     n_foils = rng.choice([3, 4, 6, 8])
     return {
         'type': 'circle', 'n_foils': n_foils,
-        'foil_type': foil_type, 'pointedness': pointedness,
+        'foil_radius_ratio': foil_radius_ratio,
         'orientation': orientation,
     }
 
@@ -269,10 +269,11 @@ def _build_composed_window(
         sw_width = (x_right - x_left) / k
         children = []
         if rng is not None:
-            base_foil = rosette_cfg.get('foil_type', 'round') if rosette_cfg else 'round'
-            base_point = rosette_cfg.get('pointedness', 1.15) if rosette_cfg else 1.15
-            base_orient = rosette_cfg.get('orientation', 'standing') if rosette_cfg else 'standing'
-            child_ros_cfg = _random_rosette_cfg(rng, base_point, base_foil, base_orient)
+            base_ratio = (rosette_cfg.get('foil_radius_ratio', 0.5)
+                          if rosette_cfg else 0.5)
+            base_orient = (rosette_cfg.get('orientation', 'standing')
+                           if rosette_cfg else 'standing')
+            child_ros_cfg = _random_rosette_cfg(rng, base_ratio, base_orient)
         else:
             child_ros_cfg = sub_rosette_cfg if sub_rosette_cfg is not None else rosette_cfg
         for i in range(k):
@@ -320,6 +321,7 @@ def resolve_window_params(
     sub_rosette_type=None, sub_n_foils=None,
     group_factor=None,
     randomize_missing=False, rng=None,
+    foil_radius_ratio=0.5,
 ):
     """Normalize and/or randomize window parameters.
 
@@ -369,13 +371,15 @@ def resolve_window_params(
         return _build_result('circle', 0, 0, user_subwindows,
                              width, height, excess,
                              foil_type, pointedness, orientation, n_cusps,
-                             sub_rosette_type, sub_n_foils, group_factor)
+                             sub_rosette_type, sub_n_foils, group_factor,
+                             foil_radius_ratio=foil_radius_ratio)
 
     if no_rosette:
         return _build_result('circle', 0, n_subwindows, user_subwindows,
                              width, height, excess,
                              foil_type, pointedness, orientation, n_cusps,
-                             sub_rosette_type, sub_n_foils, group_factor)
+                             sub_rosette_type, sub_n_foils, group_factor,
+                             foil_radius_ratio=foil_radius_ratio)
 
     # ── rosette_type ─────────────────────────────────────────────────
     if rosette_type is None:
@@ -402,7 +406,8 @@ def resolve_window_params(
         return _build_result(rosette_type, n_foils, n_subwindows, user_subwindows,
                              width, height, excess,
                              'round', pointedness, 'standing', n_cusps,
-                             sub_rosette_type, sub_n_foils, group_factor)
+                             sub_rosette_type, sub_n_foils, group_factor,
+                             foil_radius_ratio=foil_radius_ratio)
 
     # ── Circle rosette: n_foils ──────────────────────────────────────
     if n_foils is None:
@@ -418,14 +423,16 @@ def resolve_window_params(
     return _build_result(rosette_type, n_foils, n_subwindows, user_subwindows,
                          width, height, excess,
                          foil_type, pointedness, orientation, n_cusps,
-                         sub_rosette_type, sub_n_foils, group_factor)
+                         sub_rosette_type, sub_n_foils, group_factor,
+                         foil_radius_ratio=foil_radius_ratio)
 
 
 def _build_result(rosette_type, n_foils, n_subwindows, user_subwindows,
                   width, height, excess,
                   foil_type, pointedness, orientation, n_cusps,
                   sub_rosette_type=None, sub_n_foils=None,
-                  group_factor=None):
+                  group_factor=None,
+                  foil_radius_ratio=0.5):
     return {
         'rosette_type': rosette_type,
         'n_foils': n_foils,
@@ -441,6 +448,7 @@ def _build_result(rosette_type, n_foils, n_subwindows, user_subwindows,
         'sub_rosette_type': sub_rosette_type,
         'sub_n_foils': sub_n_foils,
         'group_factor': group_factor,
+        'foil_radius_ratio': foil_radius_ratio,
     }
 
 
@@ -455,7 +463,8 @@ def build_window(width=4.0, height=6.0, excess=1.0,
                  group_factor=None,
                  thickness=0.0,
                  debug=False,
-                 rng=None):
+                 rng=None,
+                 foil_radius_ratio=0.5):
     """
     Build a Gothic window as a recursive composition tree.
 
@@ -525,13 +534,13 @@ def build_window(width=4.0, height=6.0, excess=1.0,
         if rosette_type == 'triangle':
             root_ros_cfg = {
                 'type': 'triangle', 'n_foils': 3,
-                'foil_type': 'round', 'pointedness': pointedness,
+                'foil_radius_ratio': foil_radius_ratio,
                 'orientation': 'standing',
             }
         else:
             root_ros_cfg = {
                 'type': 'circle', 'n_foils': n_foils,
-                'foil_type': foil_type, 'pointedness': pointedness,
+                'foil_radius_ratio': foil_radius_ratio,
                 'orientation': orientation,
             }
 
@@ -547,13 +556,13 @@ def build_window(width=4.0, height=6.0, excess=1.0,
             if sub_rtype == 'triangle':
                 sub_ros_cfg = {
                     'type': 'triangle', 'n_foils': 3,
-                    'foil_type': 'round', 'pointedness': pointedness,
+                    'foil_radius_ratio': foil_radius_ratio,
                     'orientation': 'standing',
                 }
             else:
                 sub_ros_cfg = {
                     'type': 'circle', 'n_foils': sub_nf,
-                    'foil_type': foil_type, 'pointedness': pointedness,
+                    'foil_radius_ratio': foil_radius_ratio,
                     'orientation': orientation,
                 }
 

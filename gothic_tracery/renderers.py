@@ -14,6 +14,16 @@ from .types import WindowGeometry, ComposedWindow, WindowPane
 
 def arc_svg(arc: Arc, long_way: bool = False) -> str:
     r = arc.radius()
+    # If the arc carries an explicit sweep flag, use it directly and compute
+    # large_arc_flag from the angular span in that direction.
+    if arc.sweep is not None:
+        a1, a2 = arc.angles()
+        if arc.sweep == 0:
+            span = (a1 - a2) % (2 * math.pi)
+        else:
+            span = (a2 - a1) % (2 * math.pi)
+        large = 1 if span > math.pi else 0
+        return f"A {r:.4f} {r:.4f} 0 {large} {arc.sweep} {arc.end.x:.4f} {arc.end.y:.4f}"
     a1, a2 = arc.angles()
     cw_span = (a2 - a1) % (2 * math.pi)
     if long_way:

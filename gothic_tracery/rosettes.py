@@ -27,19 +27,18 @@ class RosetteGenerator:
 class MultiFoilRosette(RosetteGenerator):
     """Multi-foil rosette (trefoil, quatrefoil, hexafoil, …)."""
 
-    def __init__(self, n_foils=3, foil_type='round',
-                 pointedness=1.15, orientation='standing'):
+    def __init__(self, n_foils=3, foil_radius_ratio=0.5,
+                 orientation='standing'):
         self.n_foils = n_foils
-        self.foil_type = foil_type
-        self.pointedness = pointedness
+        self.foil_radius_ratio = foil_radius_ratio
         self.orientation = orientation
 
     def generate(self, center: Point, radius: float,
                   tag: str = '', debug: Optional[DebugRecorder] = None,
                   debug_group: str = 'rosette', **params) -> RosetteInstance:
         arcs = multi_foil_rosette(center, radius,
-                                    self.n_foils, self.foil_type,
-                                    self.pointedness, self.orientation,
+                                    self.n_foils, self.foil_radius_ratio,
+                                    self.orientation,
                                     debug=debug, debug_group=debug_group)
         return RosetteInstance(center, radius, arcs, tag)
 
@@ -141,11 +140,13 @@ class ConvexTriangleRosette(RosetteGenerator):
     with a trefoil (3 foils) inscribed in its three corners."""
 
     def __init__(self, n_foils=3, foil_type='round',
-                 pointedness=1.15, orientation='standing'):
+                 pointedness=1.15, orientation='standing',
+                 foil_radius_ratio=0.5):
         self.n_foils = n_foils
         self.foil_type = foil_type
         self.pointedness = pointedness
         self.orientation = orientation
+        self.foil_radius_ratio = foil_radius_ratio
 
     def generate_from_triangle(self, mt, pt_left, pt_right,
                                 side_length, tag='',

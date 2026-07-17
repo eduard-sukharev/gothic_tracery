@@ -92,6 +92,9 @@ def create_parser():
                         help='Foil count for sub-level rosettes')
     parser.add_argument('--thickness', type=float, default=0.08,
                         help='Stone border thickness (default: 0.08; 0 = thin mode)')
+    parser.add_argument('--foil-radius-ratio', type=float, default=0.5,
+                        help='Foil circle radius as fraction of rosette radius '
+                             '(default: 0.5)')
     parser.add_argument('--debug', action='store_true',
                         help='Render construction geometry (circles, lines, labeled points)')
     return parser
@@ -135,6 +138,7 @@ def main(argv=None):
                 group_factor=args.group_factor,
                 randomize_missing=True,
                 rng=random,
+                foil_radius_ratio=args.foil_radius_ratio,
             )
         except ValueError as e:
             print(f"Error: {e}", file=sys.stderr)
