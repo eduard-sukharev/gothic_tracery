@@ -3,8 +3,8 @@ title: "Gothic Window Tracery — Wiki"
 type: "index"
 status: "active"
 language: "default"
-last_commit: "04a3fc427b1863f55004bc4ef67a0f9c1712ee83"
-updated_at: "2026-07-10"
+last_commit: "c361311819c428c002ddfdb3e57c23f19ddb206c"
+updated_at: "2026-07-17"
 ---
 
 # Gothic Window Tracery
@@ -53,7 +53,7 @@ SVG files are written to the repo root directory. No other files are created or 
   - **Geometry** (`geometry.py`, `shapes.py`, `rosettes.py`, `types.py`, `debug.py`): pure math and strategy objects. Produces a recursive `ComposedWindow`/`WindowPane` tree.
   - **Tree assembly** (`styles.py`): `build_window()` with recursive `_build_composed_window()`, 2-3-smooth validation, central pane lowering, subtree translation.
   - **Renderers** (`renderers.py`): `SVGRenderer` walks the tree, SVG output. DXF/OpenSCAD stubs.
-  - **Entry point** (`cli.py`): accepts `--group-factor`, `--sub-rosette-type`, `--sub-n-foils`, `--debug`.
+  - **Entry point** (`cli.py`): accepts `--group-factor`, `--sub-rosette-type`, `--sub-n-foils`, `--foil-radius-ratio`, `--debug`.
   - **Tests** (`tests/test_smoke.py`): smoke tests run via pytest in CI.
 
 Detailed breakdown at [[two-layer-architecture]].
@@ -63,7 +63,7 @@ Detailed breakdown at [[two-layer-architecture]].
 - **Center assignment**: In `PointedArch`, left arc center = `mR`, right arc center = `mL`. Swapping produces a concave arch.
 - **`Arc.radius()` fallback**: When `center == start` (equilateral, excess=1.0), falls back to `center.dist(end)`. Removing breaks equilateral arches.
 - **Ellipse intersection line length**: Vertical line must extend ±1000 units beyond ellipse center. Clamping produces no intersection.
-- **Sweep direction**: Structural arcs use short way (dynamic sweep). Foil arcs use long way (`long_way=True`). Cusp arcs use short way (`long_way=False`).
+- **Sweep direction**: Structural arcs use short way (dynamic sweep). Foil arcs use explicit sweep toward the vertex (not `long_way` heuristic — the CCW span can drop below 180° for large foil radii). Cusp arcs use short way (`long_way=False`).
 - **Rosette ellipse foci**: Must use the arcs that face the rosette from the side panes — outer arch right arc and left pane's right arc for n≥3 odd; right pane's left arc for n=2.
 - **Sub-level rosette placement**: Must use the sub-group's midpoint x for ellipse intersection, not `x=0`. See `sub-level-rosette-ax` bug-fix.
 - **Central pane lowering tip x**: Must use `cx = (x_left + x_right) / 2`, not `0.0`. See `lowered-pane-tip-x` bug-fix.

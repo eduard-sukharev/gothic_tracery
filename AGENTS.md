@@ -81,8 +81,7 @@ SVG-native: y increases downward. Arch base at y=0, tip at y<0 (higher on screen
 | `excess` | 1.0 | Arch shape: 1.0=equilateral, >1.0=pointed, <1.0=four-centered |
 | `n_subwindows` | 2 | Number of leaf panes (must be 2-3-smooth). 0 = single pane with cusps |
 | `n_foils` | 3 | Rosette foil count (0 = no rosette) |
-| `foil_type` | 'round' | 'round' or 'pointed' |
-| `pointedness` | 1.15 | Displacement ratio for pointed foils |
+| `foil_radius_ratio` | 0.5 | Foil circle radius as fraction of rosette radius (min depends on n, max 1.0) |
 | `orientation` | 'standing' | 'standing' or 'lying' |
 | `n_cusps` | 3 | Number of cusps per WindowPane leaf (0 = none) |
 | `rosette_type` | 'circle' | 'circle' or 'triangle' |
@@ -93,19 +92,23 @@ SVG-native: y increases downward. Arch base at y=0, tip at y<0 (higher on screen
 ## Arc sweep rules (critical — easy to get wrong)
 
 - **Structural arcs** (outer arch, sub-arches): short way around. `arc_svg()` computes sweep dynamically from angular span.
-- **Foil arcs** (rosette cusps): long way (outward bulge). `long_way=True`.
+- **Foil arcs** (rosette cusps): outward bulge toward polygon vertex. The SVG sweep flag is computed explicitly by checking which direction passes through the vertex (away from rosette center). Each `Arc` carries `arc.sweep` (0 or 1) and `arc_svg()` uses it directly. This is necessary because the CCW span toward the vertex can fall below 180° for `foil_radius_ratio &gt; ~0.632` — the old `long_way=True` heuristic would flip to the wrong sweep.
 - **Cusp arcs** (pane cutouts): short way (`long_way=False`).
 - For equilateral arches (excess=1.0), circle centers coincide with base points. Left arc CCW (sweep=0), right arc CW (sweep=1).
 
 ## Rosette geometry
 
-Foil tangent points are on the **foil circle**, not the main circle:
-```
-tangent_len = sqrt(d² - r_foil²)
-phi = atan2(r_foil, tangent_len)
-a = center + tangent_len * (cos(theta-phi), sin(theta-phi))
-b = center + tangent_len * (cos(theta+phi), sin(theta+phi))
-```
+Multi-foil rosettes use an **inscribed-polygon construction** with tangent-constrained foil circles:
+
+1. A regular N-gon is inscribed in the rosette circle, one vertex per foil.
+2. Each foil circle center lies on the line from the rosette center C to a vertex, at distance `R - r_foil` from C (internal tangency to the rosette circle).
+3. Adjacent foil circles intersect (or touch at the minimum ratio).
+4. Each foil arc is the outer arc between its two neighboring intersection points, with SVG sweep computed toward the vertex.
+
+Foil radius is capped to ensure adjacent circles at least touch:
+`min_ratio = sin(π/n) / (1 + sin(π/n))`
+
+Examples: n=3 → 0.464, n=4 → 0.414, n=6 → 0.333. A small epsilon (1e-12) above the exact tangent guarantees robust `circle_intersection()`.
 
 ## Circle rosette center via Apollonius (ellipse)
 
@@ -167,7 +170,7 @@ Not currently implemented in the tree-walking renderer. Was previously done with
 - **Center assignment**: In `PointedArch`, left arc center = `mR`, right arc center = `mL`. Swapping produces a concave arch.
 - **`Arc.radius()` fallback**: When `center == start` (equilateral, excess=1.0), falls back to `center.dist(end)`. Removing breaks equilateral arches.
 - **Ellipse intersection line too long** (not too short): must extend ±1000 units, do NOT clamp. The line must be long enough to guarantee intersection.
-- **Sweep direction**: Structural arcs use short way, foil arcs use long way. Mixing produces inverted cusps.
+- **Sweep direction**: Structural arcs use short way, foil arcs use explicit sweep (computed toward vertex). Mixing produces inverted cusps.
 - **Rosette ellipse foci**: For n≥3 odd, use left pane's right arc (`sub_windows[0].arch[1]`), not the central pane's left arc. For n=2, use the right pane's left arc (mirror symmetry gives the same result).
 - **Picking ellipse intersection**: Pick the higher point (lower y in SVG coords).
 - **Convex triangle rosette**: Pane cusps and convex triangle rosettes are independent features; don't confuse their geometry.

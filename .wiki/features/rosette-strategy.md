@@ -6,7 +6,7 @@ language: "default"
 source_paths:
   - "gothic_tracery/rosettes.py"
   - "gothic_tracery/geometry.py"
-updated_at: "2026-07-10"
+updated_at: "2026-07-17"
 ---
 
 # Rosette Strategy
@@ -25,11 +25,21 @@ def generate(center, radius, tag, **params) -> RosetteInstance
 
 The primary implementation. Calls `multi_foil_rosette()` from `geometry.py`. Parameters:
 - `n_foils`: number of foils (3=trefoil, 4=quadrefoil, etc.)
-- `foil_type`: `'round'` or `'pointed'`
-- `pointedness`: displacement ratio for pointed foils (default 1.15)
+- `foil_radius_ratio`: foil circle radius as fraction of rosette radius (default 0.5, min depends on n, max 1.0)
 - `orientation`: `'standing'` or `'lying'`
 
-Foil geometry: tangent points computed on the foil circle via `sqrt(d² - r_foil²)`. Foil arcs use long-way sweep for outward bulge.
+Foil construction uses an inscribed-polygon approach (`geometry.py:455`):
+
+1. A regular N-gon is inscribed in the rosette circle, one vertex per foil
+2. Each foil circle is centered along the line from the rosette center C to a vertex, at distance `R - r_foil` from C — this makes it internally tangent to the rosette circle
+3. Adjacent foil circles intersect at two points (or touch at one at the minimum ratio)
+4. Each foil arc uses the outer arc between its two neighboring intersection points, with the SVG sweep flag computed explicitly toward the vertex (away from C)
+
+The foil radius is clamped to ensure adjacent circles at least touch: `foil_radius_ratio ≥ sin(π/n) / (1 + sin(π/n))`. For n=3 this caps at ~0.464, for n=4 at ~0.414, for n=6 at ~0.333. A small epsilon (1e-12) above the exact tangent point guarantees robust circle intersection.
+
+At the default ratio of 0.5 (n=3), each foil circle passes through the rosette center C — adjacent circles intersect at C and one other point, matching the classic trefoil geometry.
+
+The SVG sweep flag is computed per-foil by checking whether the vertex direction lies in the CCW angular range from the arc start to end (`geometry.py:475`). This avoids the `long_way=True` heuristic that fails when the CCW angular span crosses 180° (which happens for `foil_radius_ratio &gt; ~0.632`).
 
 ### ConvexTriangleRosette
 
