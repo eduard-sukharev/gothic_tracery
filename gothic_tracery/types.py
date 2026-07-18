@@ -21,6 +21,8 @@ class RosetteInstance:
     arcs: List[Arc]               # interior decorative foil arcs
     tag: str
     boundary_arcs: List[Arc] = field(default_factory=list)  # convex triangle boundary (3 arcs)
+    cutout_radius: float = 0.0  # concentric cutout circle radius (0 = none)
+    cutout_path: List[Arc] = field(default_factory=list)  # trefoil cutout path arcs
 
 
 @dataclass

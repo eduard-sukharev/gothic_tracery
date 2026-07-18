@@ -392,7 +392,7 @@ def multi_foil_rosette(center: Point, radius: float, n: int,
                        foil_radius_ratio: float = 0.5,
                        orientation: str = 'standing',
                        debug: Optional[DebugRecorder] = None,
-                       debug_group: str = 'rosette') -> List[Arc]:
+                        debug_group: str = 'rosette') -> Tuple[List[Arc], float, List[Arc]]:
     """
     Generate multi-foil rosette using inscribed-polygon construction.
 
@@ -406,9 +406,12 @@ def multi_foil_rosette(center: Point, radius: float, n: int,
     the rosette center, adjacent circles intersect there and at one other
     point.  Larger values (max 1.0) produce wider foils, smaller values
     narrower foils.
+
+    Returns (foil arcs, cutout_radius, cutout_path) where cutout_path is a
+    list of arcs forming a trefoil-shaped closed path (empty when no cutout).
     """
     if n < 3:
-        return []
+        return [], 0.0, []
 
     alpha = 2 * math.pi / n
     off = -math.pi / 2 if orientation == 'standing' else -math.pi / 2 + alpha / 2
@@ -469,7 +472,7 @@ def multi_foil_rosette(center: Point, radius: float, n: int,
             debug.point(f'P{i}', p, debug_group)
 
     if not intersection_points:
-        return []
+        return [], 0.0, []
 
     # 4. Foil arcs: outer arc of each circle between its two neighbors.
     #    Compute the SVG sweep flag directly: choose the direction that passes
@@ -477,18 +480,65 @@ def multi_foil_rosette(center: Point, radius: float, n: int,
     arcs = []
     for i in range(n):
         prev_i = (i - 1) % n
-        center = foil_centers[i]
+        fc = foil_centers[i]
         start = intersection_points[prev_i]
         end = intersection_points[i]
         vertex = vertices[i]
-        a_start = math.atan2(start.y - center.y, start.x - center.x)
-        a_end = math.atan2(end.y - center.y, end.x - center.x)
-        a_v = math.atan2(vertex.y - center.y, vertex.x - center.x)
+        a_start = math.atan2(start.y - fc.y, start.x - fc.x)
+        a_end = math.atan2(end.y - fc.y, end.x - fc.x)
+        a_v = math.atan2(vertex.y - fc.y, vertex.x - fc.x)
         span_ccw = (a_end - a_start) % (2 * math.pi)
         a_v_rel = (a_v - a_start) % (2 * math.pi)
         # If the vertex lies in the CCW (increasing-math-angle) range,
         # use SVG sweep=1 (CCW on screen), otherwise sweep=0 (CW on screen).
         sweep = 1 if a_v_rel <= span_ccw else 0
-        arcs.append(Arc(start, center, end, long_way=True, sweep=sweep))
+        arcs.append(Arc(start, fc, end, long_way=True, sweep=sweep))
 
-    return arcs
+    # 5. Trefoil cutout path — active when ratio < 0.5 and foil circles
+    #    intersect the inner circle (d_center <= 2 * r_foil, i.e. ratio >= 1/3).
+    cutout_radius = 0.0
+    cutout_path = []
+    if effective_ratio < 0.5 and d_center <= 2.0 * r_foil:
+        cutout_radius = r_foil
+        # Compute ci*_a (start) and ci*_b (end) for each foil circle.
+        # ci_a is the intersection point where the CCW arc toward the
+        # outward vertex begins; ci_b is where that arc ends.
+        ci_a_list, ci_b_list = [], []
+        for i in range(n):
+            ip1, ip2 = circle_intersection(center, r_foil, foil_centers[i], r_foil)
+            fc = foil_centers[i]
+            a1 = math.atan2(ip1.y - fc.y, ip1.x - fc.x)
+            a2 = math.atan2(ip2.y - fc.y, ip2.x - fc.x)
+            a_v = math.atan2(vertices[i].y - fc.y, vertices[i].x - fc.x)
+            if (a_v - a1) % (2 * math.pi) <= (a2 - a1) % (2 * math.pi):
+                ci_a_list.append(ip1)
+                ci_b_list.append(ip2)
+            else:
+                ci_a_list.append(ip2)
+                ci_b_list.append(ip1)
+            if debug:
+                debug.point(f'ci{i}_a', ci_a_list[-1], debug_group)
+                debug.point(f'ci{i}_b', ci_b_list[-1], debug_group)
+
+        # Build closed trefoil path: foil outer arcs alternating with
+        # inner-circle short arcs, visiting foils in step=n-1 order.
+        perm = []
+        idx = 0
+        for _ in range(n):
+            perm.append(idx)
+            idx = (idx + 1) % n
+
+        for k in range(n):
+            i = perm[k]
+            nxt = perm[(k + 1) % n]
+            cutout_path.append(
+                Arc(ci_a_list[i], foil_centers[i], ci_b_list[i], long_way=True, sweep=1)
+            )
+            cutout_path.append(
+                Arc(ci_b_list[i], center, ci_a_list[nxt], long_way=False)
+            )
+
+        if debug:
+            debug.circle(center, cutout_radius, debug_group)
+
+    return arcs, cutout_radius, cutout_path

@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 from typing import List
 
 from .geometry import Point, Arc, pointed_arch, circle_intersection, offset_point
-from .types import WindowGeometry, ComposedWindow, WindowPane
+from .types import WindowGeometry, ComposedWindow, WindowPane, RosetteInstance
 
 
 # ─── SVG helpers ──────────────────────────────────────────────────────────
@@ -219,10 +219,10 @@ class SVGRenderer:
                          f"A {r:.4f} {r:.4f} 0 1 0 {cx-r:.4f} {cy:.4f}")
                     p(root, d, 'black', sw=0.025, cls='rosette-circle')
 
-                for arc_data in inst.arcs:
-                    p(root, f"M {arc_data.start.x:.4f} {arc_data.start.y:.4f} "
-                            f"{arc_svg(arc_data, long_way=True)}",
-                      '#666', sw=0.015, cls='foil')
+                if inst.cutout_path:
+                    cut_d = path_svg(inst.cutout_path, close=True)
+                    if cut_d:
+                        p(root, cut_d, '#888', sw=0.01, cls='cutout-path')
 
                 if inst.boundary_arcs:
                     p(root, path_svg(inst.boundary_arcs),
@@ -287,18 +287,64 @@ class SVGRenderer:
                     t_ros = t * 0.5
                     outer_r = r + t_ros
                     inner_r = r - t_ros
-                    d = (f"M {cx-outer_r:.4f} {cy:.4f} "
-                         f"A {outer_r:.4f} {outer_r:.4f} 0 1 0 {cx+outer_r:.4f} {cy:.4f} "
-                         f"A {outer_r:.4f} {outer_r:.4f} 0 1 0 {cx-outer_r:.4f} {cy:.4f} "
-                         f"M {cx-inner_r:.4f} {cy:.4f} "
-                         f"A {inner_r:.4f} {inner_r:.4f} 0 1 1 {cx+inner_r:.4f} {cy:.4f} "
-                         f"A {inner_r:.4f} {inner_r:.4f} 0 1 1 {cx-inner_r:.4f} {cy:.4f}")
-                    p(root, d, stroke='none', fill='#333', fill_rule='evenodd', cls='rosette-circle')
 
-                for arc_data in inst.arcs:
-                    p(root, f"M {arc_data.start.x:.4f} {arc_data.start.y:.4f} "
-                            f"{arc_svg(arc_data, long_way=True)}",
-                      '#666', sw=0.012, cls='foil')
+                    # Main ring: outer circle + inner circle, evenodd fill
+                    outer_c = (f"M {cx-outer_r:.4f} {cy:.4f} "
+                               f"A {outer_r:.4f} {outer_r:.4f} 0 1 0 {cx+outer_r:.4f} {cy:.4f} "
+                               f"A {outer_r:.4f} {outer_r:.4f} 0 1 0 {cx-outer_r:.4f} {cy:.4f}")
+                    inner_c = (f"M {cx-inner_r:.4f} {cy:.4f} "
+                               f"A {inner_r:.4f} {inner_r:.4f} 0 1 1 {cx+inner_r:.4f} {cy:.4f} "
+                               f"A {inner_r:.4f} {inner_r:.4f} 0 1 1 {cx-inner_r:.4f} {cy:.4f}")
+                    p(root, outer_c + " " + inner_c,
+                      stroke='none', fill='#333', fill_rule='evenodd',
+                      cls='rosette-ring')
+
+                    if inst.cutout_path and inst.cutout_radius > 0:
+                        r_foil = inst.cutout_radius
+                        t_ros = t * 0.5
+
+                        # Foil circle stone frames: outer offset + inner offset
+                        for fa in inst.arcs:
+                            fc = fa.center
+                            fo_outer_r = r_foil + t_ros
+                            fo_inner_r = max(0.0, r_foil - t_ros)
+                            fo_outer_c = (f"M {fc.x-fo_outer_r:.4f} {fc.y:.4f} "
+                                          f"A {fo_outer_r:.4f} {fo_outer_r:.4f} 0 1 0 {fc.x+fo_outer_r:.4f} {fc.y:.4f} "
+                                          f"A {fo_outer_r:.4f} {fo_outer_r:.4f} 0 1 0 {fc.x-fo_outer_r:.4f} {fc.y:.4f}")
+                            if fo_inner_r > 0:
+                                fo_inner_c = (f"M {fc.x-fo_inner_r:.4f} {fc.y:.4f} "
+                                              f"A {fo_inner_r:.4f} {fo_inner_r:.4f} 0 1 1 {fc.x+fo_inner_r:.4f} {fc.y:.4f} "
+                                              f"A {fo_inner_r:.4f} {fo_inner_r:.4f} 0 1 1 {fc.x-fo_inner_r:.4f} {fc.y:.4f}")
+                                p(root, fo_outer_c + " " + fo_inner_c,
+                                  stroke='none', fill='#333', fill_rule='evenodd',
+                                  cls='foil-ring')
+                            else:
+                                p(root, fo_outer_c,
+                                  stroke='#333', fill='none',
+                                  cls='foil-ring')
+
+                        # Center circle stone frame: outer offset + inner offset
+                        co_outer_r = r_foil + t_ros
+                        co_inner_r = max(0.0, r_foil - t_ros)
+                        co_outer_c = (f"M {cx-co_outer_r:.4f} {cy:.4f} "
+                                      f"A {co_outer_r:.4f} {co_outer_r:.4f} 0 1 0 {cx+co_outer_r:.4f} {cy:.4f} "
+                                      f"A {co_outer_r:.4f} {co_outer_r:.4f} 0 1 0 {cx-co_outer_r:.4f} {cy:.4f}")
+                        if co_inner_r > 0:
+                            co_inner_c = (f"M {cx-co_inner_r:.4f} {cy:.4f} "
+                                          f"A {co_inner_r:.4f} {co_inner_r:.4f} 0 1 1 {cx+co_inner_r:.4f} {cy:.4f} "
+                                          f"A {co_inner_r:.4f} {co_inner_r:.4f} 0 1 1 {cx-co_inner_r:.4f} {cy:.4f}")
+                            p(root, co_outer_c + " " + co_inner_c,
+                              stroke='none', fill='#333', fill_rule='evenodd',
+                              cls='center-ring')
+                        else:
+                            p(root, co_outer_c,
+                              stroke='#333', fill='none',
+                              cls='center-ring')
+
+                        # Cutout path as stroked outline
+                        cut_d = path_svg(inst.cutout_path, close=True)
+                        if cut_d:
+                            p(root, cut_d, '#888', sw=0.01, cls='cutout-path')
 
                 if inst.boundary_arcs:
                     t_ros = t * 0.5

@@ -36,11 +36,13 @@ class MultiFoilRosette(RosetteGenerator):
     def generate(self, center: Point, radius: float,
                   tag: str = '', debug: Optional[DebugRecorder] = None,
                   debug_group: str = 'rosette', **params) -> RosetteInstance:
-        arcs = multi_foil_rosette(center, radius,
-                                    self.n_foils, self.foil_radius_ratio,
-                                    self.orientation,
-                                    debug=debug, debug_group=debug_group)
-        return RosetteInstance(center, radius, arcs, tag)
+        arcs, cutout_radius, cutout_path = multi_foil_rosette(center, radius,
+                                                                self.n_foils, self.foil_radius_ratio,
+                                                                self.orientation,
+                                                                debug=debug, debug_group=debug_group)
+        return RosetteInstance(center, radius, arcs, tag,
+                                cutout_radius=cutout_radius,
+                                cutout_path=cutout_path)
 
 
 # ── RosetteLayout protocol ─────────────────────────────────────────────────
