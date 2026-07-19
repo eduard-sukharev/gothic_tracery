@@ -494,11 +494,11 @@ def multi_foil_rosette(center: Point, radius: float, n: int,
         sweep = 1 if a_v_rel <= span_ccw else 0
         arcs.append(Arc(start, fc, end, long_way=True, sweep=sweep))
 
-    # 5. Trefoil cutout path — active when ratio < 0.5 and foil circles
-    #    intersect the inner circle (d_center <= 2 * r_foil, i.e. ratio >= 1/3).
+    # 5. Trefoil cutout path — active when foil circles and rosette center
+    #    circle intersect (always true for ratio < 1.0).
     cutout_radius = 0.0
     cutout_path = []
-    if effective_ratio < 0.5 and d_center <= 2.0 * r_foil:
+    if d_center > 1e-12:
         cutout_radius = r_foil
         # Compute ci*_a (start) and ci*_b (end) for each foil circle.
         # ci_a is the intersection point where the CCW arc toward the
@@ -520,23 +520,48 @@ def multi_foil_rosette(center: Point, radius: float, n: int,
                 debug.point(f'ci{i}_a', ci_a_list[-1], debug_group)
                 debug.point(f'ci{i}_b', ci_b_list[-1], debug_group)
 
-        # Build closed trefoil path: foil outer arcs alternating with
-        # inner-circle short arcs, visiting foils in step=n-1 order.
-        perm = []
-        idx = 0
-        for _ in range(n):
-            perm.append(idx)
-            idx = (idx + 1) % n
+        # Check if foil outer arcs self-cross: for ratio > 0.5 both P points
+        # fall inside the foil outer arc, causing adjacent arcs to overlap.
+        # Detect by checking whether ci_a falls in the P_prev->P_next CW arc.
+        use_short_path = False
+        for i in range(n):
+            fc = foil_centers[i]
+            a_pp = math.atan2(intersection_points[(i - 1) % n].y - fc.y,
+                              intersection_points[(i - 1) % n].x - fc.x)
+            a_ca = math.atan2(ci_a_list[i].y - fc.y, ci_a_list[i].x - fc.x)
+            a_pn = math.atan2(intersection_points[i].y - fc.y,
+                              intersection_points[i].x - fc.x)
+            if (a_pp - a_ca) % (2 * math.pi) <= (a_pp - a_pn) % (2 * math.pi):
+                use_short_path = True
+                break
 
-        for k in range(n):
-            i = perm[k]
-            nxt = perm[(k + 1) % n]
-            cutout_path.append(
-                Arc(ci_a_list[i], foil_centers[i], ci_b_list[i], long_way=True, sweep=1)
-            )
-            cutout_path.append(
-                Arc(ci_b_list[i], center, ci_a_list[nxt], long_way=False)
-            )
+        if use_short_path:
+            # 3-arc path: each arc goes from P_prev to P_next on foil i's
+            # circle, the outer CCW arc passing through the vertex.
+            for i in range(n):
+                fc = foil_centers[i]
+                p_prev = intersection_points[(i - 1) % n]
+                p_next = intersection_points[i]
+                a_pp = math.atan2(p_prev.y - fc.y, p_prev.x - fc.x)
+                a_pn = math.atan2(p_next.y - fc.y, p_next.x - fc.x)
+                ccw_span = (a_pn - a_pp) % (2 * math.pi)
+                long_way = ccw_span > math.pi
+                cutout_path.append(
+                    Arc(p_prev, fc, p_next, long_way=long_way, sweep=1)
+                )
+        else:
+            # 6-arc path: foil outer arcs alternating with center-circle
+            # short arcs, visiting foils in sequential order.
+            for k in range(n):
+                i = k
+                nxt = (k + 1) % n
+                cutout_path.append(
+                    Arc(ci_a_list[i], foil_centers[i], ci_b_list[i],
+                        long_way=True, sweep=1)
+                )
+                cutout_path.append(
+                    Arc(ci_b_list[i], center, ci_a_list[nxt], long_way=False)
+                )
 
         if debug:
             debug.circle(center, cutout_radius, debug_group)

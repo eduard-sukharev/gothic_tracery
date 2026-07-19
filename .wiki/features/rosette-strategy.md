@@ -6,7 +6,7 @@ language: "default"
 source_paths:
   - "gothic_tracery/rosettes.py"
   - "gothic_tracery/geometry.py"
-updated_at: "2026-07-17"
+updated_at: "2026-07-19"
 ---
 
 # Rosette Strategy
@@ -40,6 +40,16 @@ The foil radius is clamped to ensure adjacent circles at least touch: `foil_radi
 At the default ratio of 0.5 (n=3), each foil circle passes through the rosette center C — adjacent circles intersect at C and one other point, matching the classic trefoil geometry.
 
 The SVG sweep flag is computed per-foil by checking whether the vertex direction lies in the CCW angular range from the arc start to end (`geometry.py:475`). This avoids the `long_way=True` heuristic that fails when the CCW angular span crosses 180° (which happens for `foil_radius_ratio &gt; ~0.632`).
+
+### Trefoil cutout path
+
+When `foil_radius_ratio &lt; 0.5` and `d_center ≤ 2 × r_foil` (ratio ≥ 1/3), the rosette generates a closed trefoil-shaped cutout path for evenodd-fill rendering. The path uses two strategies depending on the ratio:
+
+**6-arc path (ratio ≤ 0.5):** Alternates foil outer arcs (`ci_a → ci_b` on each foil circle, long way, sweep=1) with center-circle short arcs (`ci_b → next ci_a` on the inner circle). Visits foils in step=1 order (sequential `[0,1,2,…]`).
+
+**3-arc path (ratio > 0.5):** Each arc goes from `P_prev` to `P_next` on foil i's circle, the outer CCW arc passing through the vertex (sweep=1). `P_prev = P[(i-1)%n]`, `P_next = P[i]` are intersections of adjacent foil circles. This avoids self-crossing that occurs when foil circles overlap significantly — the6-arc path's foil outer arcs would overlap in this regime.
+
+**Self-crossing detection:** For each foil, checks whether `ci_a` falls inside the `P_prev → P_next` CW arc. If true for any foil, switches to the3-arc path. At ratio=0.5, `ci_a` coincides with `P_prev`, making the 6-arc path degenerate — the3-arc path is used.
 
 ### ConvexTriangleRosette
 
@@ -106,6 +116,8 @@ Carries everything a consumer needs:
 | `arcs` | Decorative foil arcs (for stroke rendering) |
 | `boundary_arcs` | Convex triangle boundary arcs (3 arcs, empty for multi-foil) |
 | `tag` | Semantic label (`'center'`, `'side'`, `'pair_0_1'`) |
+| `cutout_radius` | Trefoil cutout circle radius (0 = none) |
+| `cutout_path` | Trefoil cutout path arcs (closed path for evenodd fill) |
 
 ## Per-level rosette configuration
 

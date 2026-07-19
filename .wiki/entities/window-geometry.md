@@ -6,7 +6,7 @@ language: "default"
 source_paths:
   - "gothic_tracery/types.py"
   - "gothic_tracery/styles.py"
-updated_at: "2026-07-10"
+updated_at: "2026-07-19"
 ---
 
 # Window Geometry Data Model
@@ -24,6 +24,8 @@ A single rosette placed in the window — carries decorative foil arcs:
 | `arcs` | `List[Arc]` | Interior decorative foil arcs |
 | `tag` | `str` | Semantic label (`'center'`, `'side'`, `'pair_0_1'`) |
 | `boundary_arcs` | `List[Arc]` | Convex triangle boundary arcs (3 arcs, default empty) |
+| `cutout_radius` | `float` | Trefoil cutout circle radius (0 = none) |
+| `cutout_path` | `List[Arc]` | Trefoil cutout path arcs (closed path for evenodd fill) |
 
 ## WindowPane
 

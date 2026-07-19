@@ -3,8 +3,8 @@ title: "Gothic Window Tracery — Wiki"
 type: "index"
 status: "active"
 language: "default"
-last_commit: "c361311819c428c002ddfdb3e57c23f19ddb206c"
-updated_at: "2026-07-17"
+last_commit: "39945ee5061af926bef5598a59ce20e11fc52d70"
+updated_at: "2026-07-19"
 ---
 
 # Gothic Window Tracery
@@ -69,6 +69,7 @@ Detailed breakdown at [[two-layer-architecture]].
 - **Central pane lowering tip x**: Must use `cx = (x_left + x_right) / 2`, not `0.0`. See `lowered-pane-tip-x` bug-fix.
 - **Subtree translation on lowered ComposedWindow**: All internal children, cusps, and rosettes must be translated by dy. See `lowered-subtree-translation` bug-fix.
 - **Mullion start y in lowered sub-groups**: Must start at `node.outer_arch[0].start.y`, not `0.0`.
+- **Cutout path sweep direction**: 3-arc cutout uses `sweep=1` (CCW, outward through vertex), not `sweep=0` (CW, inward through ci_a). The `long_way` flag is based on CCW span, not CW span.
 - **graph.py**: Was deleted. The old PlanarGraph engine is gone — renderer walks the tree directly. See git history.
 
 ## Where do I look first?
