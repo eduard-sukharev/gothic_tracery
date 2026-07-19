@@ -337,11 +337,29 @@ class SVGRenderer:
                       cls='rosette-ring')
 
                     if inst.cutout_path and inst.cutout_radius > 0:
-                        outer_path = _offset_cutout_path(inst.cutout_path, t_ros)
-                        inner_path = _offset_cutout_path(inst.cutout_path, -t_ros)
-                        outer_d = path_svg(outer_path, close=True)
-                        inner_parts = [f"M {inner_path[0].start.x:.4f} {inner_path[0].start.y:.4f}"]
-                        for a in reversed(inner_path):
+                        r_foil = inst.cutout_radius
+                        n_foils = len(inst.arcs)
+                        if n_foils >= 3:
+                            R_outer = r + t_ros
+                            ratio_outer = (r_foil + t_ros) / R_outer
+                            R_inner = r - t_ros
+                            ratio_inner = (r_foil - t_ros) / R_inner
+                            min_ratio = math.sin(math.pi / n_foils) / (1 + math.sin(math.pi / n_foils)) + 1e-12
+
+                        if n_foils >= 3 and ratio_outer >= min_ratio and ratio_inner >= min_ratio:
+                            from .geometry import multi_foil_rosette
+                            _, _, outer_cp = multi_foil_rosette(inst.center, R_outer, n_foils, ratio_outer)
+                            _, _, inner_cp = multi_foil_rosette(inst.center, R_inner, n_foils, ratio_inner)
+                            if not outer_cp or not inner_cp:
+                                outer_cp = _offset_cutout_path(inst.cutout_path, t_ros)
+                                inner_cp = _offset_cutout_path(inst.cutout_path, -t_ros)
+                        else:
+                            outer_cp = _offset_cutout_path(inst.cutout_path, t_ros)
+                            inner_cp = _offset_cutout_path(inst.cutout_path, -t_ros)
+
+                        outer_d = path_svg(outer_cp, close=True)
+                        inner_parts = [f"M {inner_cp[0].start.x:.4f} {inner_cp[0].start.y:.4f}"]
+                        for a in reversed(inner_cp):
                             rev = Arc(a.end, a.center, a.start, a.long_way,
                                       1 - a.sweep if a.sweep is not None else None)
                             inner_parts.append(arc_svg(rev))

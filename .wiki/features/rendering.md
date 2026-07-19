@@ -25,8 +25,9 @@ SVGRenderer.render(win)
   │           └── WindowPane: draw sub-arch, draw cusps (cutouts)
   └── _render_thick(win)  (thickness>0)
         └── _draw_node_thick(root, node, win, thickness)
-              ├── ComposedWindow: draw outer arch frame (evenodd), rosette ring + cutout frame +
-              │                   boundary arcs, recurse, mullions
+              ├── ComposedWindow: draw outer arch frame (evenodd), rosette ring + cutout frame
+              │   (multi_foil_rosette for both outer/inner boundaries) + boundary arcs,
+              │   recurse, mullions
               └── WindowPane: draw sub-arch frame, draw cusps (cutouts)
 ```
 
@@ -82,7 +83,7 @@ Border plane rendering using `fill-rule="evenodd"`. Active when `thickness > 0`.
 
 Each stone frame is an SVG `<path>` with two concentric outlines (outer + inner offset by `thickness/2`) of the same shape, filled with evenodd rule to create a ring.
 
-For rosettes with a trefoil cutout, the stone frame follows the trefoil path — the outer and inner offset lines extend the cutout path itself, producing a continuous stone ring around the glass hole.
+For rosettes with a trefoil cutout, the cutout-frame is constructed by calling `multi_foil_rosette()` twice — once for the outer boundary (radius `R + t_ros`, ratio `(r_foil + t_ros)/(R + t_ros)`) and once for the inner boundary (radius `R - t_ros`, ratio `(r_foil - t_ros)/(R - t_ros)`). Each uses its own ratio, ensuring both trefoils follow the inscribed-polygon construction appropriate for their radius. Falls back to `_offset_cutout_path()` when the inner ratio drops below the minimum for the foil count.
 
 | Element | Fill | Class |
 |---|---|---|
