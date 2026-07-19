@@ -3,7 +3,7 @@ title: "Gothic Window Tracery — Wiki"
 type: "index"
 status: "active"
 language: "default"
-last_commit: "39945ee5061af926bef5598a59ce20e11fc52d70"
+last_commit: "fa0b63eacdacb3bdc6e8c7d4a1da8cd2b7429d79"
 updated_at: "2026-07-19"
 ---
 

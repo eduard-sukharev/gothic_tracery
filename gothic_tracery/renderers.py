@@ -95,6 +95,43 @@ def _offset_triangle_boundary(boundaries, delta):
     ]
 
 
+def _offset_cutout_path(cutout_path, delta):
+    """Offset a closed cutout path by delta (positive = outward).
+
+    Each arc's radius changes by delta, start/end points move radially,
+    and joint points are recomputed as circle-circle intersections to
+    keep the path closed.
+    """
+    n = len(cutout_path)
+    if n == 0:
+        return []
+
+    new_arcs = []
+    for a in cutout_path:
+        r_new = max(0.001, a.radius() + delta)
+        new_start = offset_point(a.start, a.center, delta)
+        new_end = offset_point(a.end, a.center, delta)
+        new_arcs.append(Arc(new_start, a.center, new_end, a.long_way, a.sweep))
+
+    for i in range(n):
+        j = (i + 1) % n
+        c1 = new_arcs[i].center
+        c2 = new_arcs[j].center
+        r1 = new_arcs[i].radius()
+        r2 = new_arcs[j].radius()
+        q1, q2 = circle_intersection(c1, r1, c2, r2)
+        if abs(q1.x) < 1e-12 and abs(q1.y) < 1e-12:
+            continue
+        joint = cutout_path[i].end
+        new_joint = q1 if q1.dist(joint) < q2.dist(joint) else q2
+        new_arcs[i] = Arc(new_arcs[i].start, new_arcs[i].center, new_joint,
+                          new_arcs[i].long_way, new_arcs[i].sweep)
+        new_arcs[j] = Arc(new_joint, new_arcs[j].center, new_arcs[j].end,
+                          new_arcs[j].long_way, new_arcs[j].sweep)
+
+    return new_arcs
+
+
 def _offset_arch_continuous(arcs, delta):
     """Offset a pointed arch by delta, producing a continuous offset arch.
 
@@ -285,10 +322,10 @@ class SVGRenderer:
                 if inst.radius > 0.01 and not inst.boundary_arcs:
                     cx, cy, r = inst.center.x, inst.center.y, inst.radius
                     t_ros = t * 0.5
+
+                    # Main rosette ring: outer circle + inner circle, evenodd fill
                     outer_r = r + t_ros
                     inner_r = r - t_ros
-
-                    # Main ring: outer circle + inner circle, evenodd fill
                     outer_c = (f"M {cx-outer_r:.4f} {cy:.4f} "
                                f"A {outer_r:.4f} {outer_r:.4f} 0 1 0 {cx+outer_r:.4f} {cy:.4f} "
                                f"A {outer_r:.4f} {outer_r:.4f} 0 1 0 {cx-outer_r:.4f} {cy:.4f}")
@@ -300,51 +337,18 @@ class SVGRenderer:
                       cls='rosette-ring')
 
                     if inst.cutout_path and inst.cutout_radius > 0:
-                        r_foil = inst.cutout_radius
-                        t_ros = t * 0.5
-
-                        # Foil circle stone frames: outer offset + inner offset
-                        for fa in inst.arcs:
-                            fc = fa.center
-                            fo_outer_r = r_foil + t_ros
-                            fo_inner_r = max(0.0, r_foil - t_ros)
-                            fo_outer_c = (f"M {fc.x-fo_outer_r:.4f} {fc.y:.4f} "
-                                          f"A {fo_outer_r:.4f} {fo_outer_r:.4f} 0 1 0 {fc.x+fo_outer_r:.4f} {fc.y:.4f} "
-                                          f"A {fo_outer_r:.4f} {fo_outer_r:.4f} 0 1 0 {fc.x-fo_outer_r:.4f} {fc.y:.4f}")
-                            if fo_inner_r > 0:
-                                fo_inner_c = (f"M {fc.x-fo_inner_r:.4f} {fc.y:.4f} "
-                                              f"A {fo_inner_r:.4f} {fo_inner_r:.4f} 0 1 1 {fc.x+fo_inner_r:.4f} {fc.y:.4f} "
-                                              f"A {fo_inner_r:.4f} {fo_inner_r:.4f} 0 1 1 {fc.x-fo_inner_r:.4f} {fc.y:.4f}")
-                                p(root, fo_outer_c + " " + fo_inner_c,
-                                  stroke='none', fill='#333', fill_rule='evenodd',
-                                  cls='foil-ring')
-                            else:
-                                p(root, fo_outer_c,
-                                  stroke='#333', fill='none',
-                                  cls='foil-ring')
-
-                        # Center circle stone frame: outer offset + inner offset
-                        co_outer_r = r_foil + t_ros
-                        co_inner_r = max(0.0, r_foil - t_ros)
-                        co_outer_c = (f"M {cx-co_outer_r:.4f} {cy:.4f} "
-                                      f"A {co_outer_r:.4f} {co_outer_r:.4f} 0 1 0 {cx+co_outer_r:.4f} {cy:.4f} "
-                                      f"A {co_outer_r:.4f} {co_outer_r:.4f} 0 1 0 {cx-co_outer_r:.4f} {cy:.4f}")
-                        if co_inner_r > 0:
-                            co_inner_c = (f"M {cx-co_inner_r:.4f} {cy:.4f} "
-                                          f"A {co_inner_r:.4f} {co_inner_r:.4f} 0 1 1 {cx+co_inner_r:.4f} {cy:.4f} "
-                                          f"A {co_inner_r:.4f} {co_inner_r:.4f} 0 1 1 {cx-co_inner_r:.4f} {cy:.4f}")
-                            p(root, co_outer_c + " " + co_inner_c,
-                              stroke='none', fill='#333', fill_rule='evenodd',
-                              cls='center-ring')
-                        else:
-                            p(root, co_outer_c,
-                              stroke='#333', fill='none',
-                              cls='center-ring')
-
-                        # Cutout path as stroked outline
-                        cut_d = path_svg(inst.cutout_path, close=True)
-                        if cut_d:
-                            p(root, cut_d, '#888', sw=0.01, cls='cutout-path')
+                        outer_path = _offset_cutout_path(inst.cutout_path, t_ros)
+                        inner_path = _offset_cutout_path(inst.cutout_path, -t_ros)
+                        outer_d = path_svg(outer_path, close=True)
+                        inner_parts = [f"M {inner_path[0].start.x:.4f} {inner_path[0].start.y:.4f}"]
+                        for a in reversed(inner_path):
+                            rev = Arc(a.end, a.center, a.start, a.long_way,
+                                      1 - a.sweep if a.sweep is not None else None)
+                            inner_parts.append(arc_svg(rev))
+                        inner_parts.append("Z")
+                        p(root, outer_d + " " + " ".join(inner_parts),
+                          stroke='none', fill='#333', fill_rule='evenodd',
+                          cls='cutout-frame')
 
                 if inst.boundary_arcs:
                     t_ros = t * 0.5

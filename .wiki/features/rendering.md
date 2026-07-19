@@ -25,14 +25,14 @@ SVGRenderer.render(win)
   │           └── WindowPane: draw sub-arch, draw cusps (cutouts)
   └── _render_thick(win)  (thickness>0)
         └── _draw_node_thick(root, node, win, thickness)
-              ├── ComposedWindow: draw outer arch frame (evenodd), rosette ring + foil rings +
-              │                   center ring + cutout path + boundary arcs, recurse, mullions
+              ├── ComposedWindow: draw outer arch frame (evenodd), rosette ring + cutout frame +
+              │                   boundary arcs, recurse, mullions
               └── WindowPane: draw sub-arch frame, draw cusps (cutouts)
 ```
 
 ## Key behaviors
 
-- **Rosette cutout path** is drawn per-level from `node.rosette_instances` (replaces the old per-foil arc strokes).
+- **Rosette cutout path** is drawn per-level from `node.rosette_instances` (replaces separate foil-ring and center-ring elements).
 - **Rosette circle** is drawn BEFORE children (behind the children's geometry).
 - **Mullions** start at `node.outer_arch[0].start.y` (the node's arch base), not hardcoded `0.0`. This correctly handles lowered sub-groups.
 - **Convex triangle boundary arcs** are drawn at each level from `node.rosette_instances[].boundary_arcs`.
@@ -78,18 +78,19 @@ No coordinate shifting — points are used as-is, viewBox handles padding.
 
 ## Thick mode
 
-Border plane rendering using `fill-rule="evenodd"`. Each stone frame is an SVG `<path>` with two concentric circles (outer + inner offset by `thickness/2`), filled with evenodd rule to create a ring. Active when `thickness > 0`.
+Border plane rendering using `fill-rule="evenodd"`. Active when `thickness > 0`.
+
+Each stone frame is an SVG `<path>` with two concentric outlines (outer + inner offset by `thickness/2`) of the same shape, filled with evenodd rule to create a ring.
+
+For rosettes with a trefoil cutout, the stone frame follows the trefoil path — the outer and inner offset lines extend the cutout path itself, producing a continuous stone ring around the glass hole.
 
 | Element | Fill | Class |
 |---|---|---|
 | Outer arch frame | `#333` evenodd | `composed-frame-l0`, `pane-frame-l1` |
 | Rosette main ring | `#333` evenodd | `rosette-ring` |
-| Foil circle frames | `#333` evenodd | `foil-ring` |
-| Center circle frame | `#333` evenodd | `center-ring` |
-| Cutout path outline | `#888` stroke | `cutout-path` |
+| Rosette cutout frame | `#333` evenodd | `cutout-frame` |
+| Convex triangle boundary | `#333` evenodd | `convex-triangle-ring` |
 | Mullions | `#444` stroke | `mullion` |
-
-Foil circle frames and center circle frames are only drawn when `cutout_radius > 0` (i.e., trefoil cutout is active). Each foil frame uses the foil circle center from `inst.arcs[i].center` and radius `cutout_radius ± thickness/2`.
 
 ## DXF and OpenSCAD
 
