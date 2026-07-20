@@ -4,7 +4,7 @@ Construction geometry recording and types — no circular dependencies.
 """
 
 from dataclasses import dataclass, field
-from typing import List
+from typing import List, Optional
 
 
 @dataclass
@@ -95,7 +95,9 @@ class DebugRecorder:
         color = self._get_color(group)
         self.arcs.append(DebugArc(p1.x, p1.y, p2.x, p2.y, center.x, center.y, color))
 
-    def to_debug_info(self) -> DebugInfo:
+    def to_debug_info(self) -> Optional[DebugInfo]:
+        if not self.active:
+            return None
         return DebugInfo(points=self.points, circles=self.circles, lines=self.lines, arcs=self.arcs)
 
     def _get_color(self, group: str) -> str:

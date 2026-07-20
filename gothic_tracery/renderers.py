@@ -98,38 +98,61 @@ def _offset_triangle_boundary(boundaries, delta):
 def _offset_cutout_path(cutout_path, delta):
     """Offset a closed cutout path by delta (positive = outward).
 
-    Each arc's radius changes by delta, start/end points move radially,
-    and joint points are recomputed as circle-circle intersections to
-    keep the path closed.
+    Each arc's radius changes by delta, start/end points move radially.
+    Joints between adjacent offset circles are found via circle-circle
+    intersection where they exist.  When offset circles don't intersect
+    (delta negative enough to push adjacent circles apart), each arc
+    keeps its independently-offset end/start positions and a connecting
+    arc centered at the centroid bridges the gap — mirroring the 2n-arc
+    structure used by multi_foil_rosette for 3-foil layouts.
     """
     n = len(cutout_path)
     if n == 0:
         return []
 
-    new_arcs = []
-    for a in cutout_path:
-        r_new = max(0.001, a.radius() + delta)
-        new_start = offset_point(a.start, a.center, delta)
-        new_end = offset_point(a.end, a.center, delta)
-        new_arcs.append(Arc(new_start, a.center, new_end, a.long_way, a.sweep))
+    cx = sum(a.center.x for a in cutout_path) / n
+    cy = sum(a.center.y for a in cutout_path) / n
+    centroid = Point(cx, cy)
 
+    # Determine joint disposition for each adjacent pair (i, i+1)
+    # 'end' = arc i's endpoint, 'start' = arc i+1's startpoint.
+    # Non-gap: both use the same merged point (circle intersection).
+    # Gap: independent offsets + a connecting arc between them.
+    pair_ends = []
     for i in range(n):
         j = (i + 1) % n
-        c1 = new_arcs[i].center
-        c2 = new_arcs[j].center
-        r1 = new_arcs[i].radius()
-        r2 = new_arcs[j].radius()
+        c1 = cutout_path[i].center
+        c2 = cutout_path[j].center
+        r1 = max(0.001, cutout_path[i].radius() + delta)
+        r2 = max(0.001, cutout_path[j].radius() + delta)
         q1, q2 = circle_intersection(c1, r1, c2, r2)
-        if abs(q1.x) < 1e-12 and abs(q1.y) < 1e-12:
-            continue
         joint = cutout_path[i].end
-        new_joint = q1 if q1.dist(joint) < q2.dist(joint) else q2
-        new_arcs[i] = Arc(new_arcs[i].start, new_arcs[i].center, new_joint,
-                          new_arcs[i].long_way, new_arcs[i].sweep)
-        new_arcs[j] = Arc(new_joint, new_arcs[j].center, new_arcs[j].end,
-                          new_arcs[j].long_way, new_arcs[j].sweep)
+        if abs(q1.x) < 1e-12 and abs(q1.y) < 1e-12:
+            point_i = offset_point(joint, c1, delta)
+            point_j = offset_point(joint, c2, delta)
+            pair_ends.append((point_i, point_j, True))
+        else:
+            merged = q1 if q1.dist(joint) < q2.dist(joint) else q2
+            pair_ends.append((merged, merged, False))
 
-    return new_arcs
+    result = []
+    for i in range(n):
+        a = cutout_path[i]
+        r_new = max(0.001, a.radius() + delta)
+        prev_end, prev_start, prev_gap = pair_ends[(i - 1) % n]
+        curr_end, curr_start, curr_gap = pair_ends[i]
+
+        # Arc i's start comes from the previous pair, its end from the current
+        start_i = prev_start if prev_gap else prev_end
+        end_i = curr_end
+
+        result.append(Arc(start_i, a.center, end_i, a.long_way, a.sweep))
+
+        if curr_gap:
+            # Connecting arc centered at the centroid bridges the gap
+            result.append(Arc(curr_end, centroid, curr_start, long_way=False))
+
+    return result
 
 
 def _offset_arch_continuous(arcs, delta):
@@ -182,6 +205,16 @@ def _build_frame_path(x_left, x_right, base_y, sill_y, excess,
     parts.append("Z")
 
     return " ".join(parts)
+
+
+def _walk_rosettes(node):
+    """Recursively yield all (ComposedWindow, RosetteInstance) pairs."""
+    from .types import ComposedWindow
+    if isinstance(node, ComposedWindow):
+        for inst in node.rosette_instances:
+            yield node, inst
+        for child in node.children:
+            yield from _walk_rosettes(child)
 
 
 # ─── SVGRenderer ──────────────────────────────────────────────────────────
@@ -288,9 +321,23 @@ class SVGRenderer:
         root, hw, sill_y = self._make_root(win)
         p = self._path
 
+        # Expand viewBox on the right for debug legend
+        if win.debug_info is not None:
+            extra_right = 1.8
+            margin = 0.5
+            tip_y = _arch_tip(win.outer_arch).y
+            min_x = -hw - margin
+            min_y = tip_y - margin
+            vb_w = (hw + margin + extra_right) - min_x
+            vb_h = (win.height + margin) - min_y
+            root.set('viewBox', f'{min_x} {min_y} {vb_w} {vb_h}')
+
         self._draw_node_thick(root, win.root, win, level=0)
 
         self._render_debug(root, win)
+
+        if win.debug_info is not None:
+            self._render_thick_rosette_debug(root, win)
 
         ET.ElementTree(root).write(output_path, encoding='utf-8', xml_declaration=True)
         print(f"  -> {output_path}")
@@ -346,15 +393,19 @@ class SVGRenderer:
                             ratio_inner = (r_foil - t_ros) / R_inner
                             min_ratio = math.sin(math.pi / n_foils) / (1 + math.sin(math.pi / n_foils)) + 1e-12
 
-                        if n_foils >= 3 and ratio_outer >= min_ratio and ratio_inner >= min_ratio:
-                            from .geometry import multi_foil_rosette
+                        from .geometry import multi_foil_rosette
+                        if n_foils >= 3 and ratio_outer >= min_ratio:
                             _, _, outer_cp = multi_foil_rosette(inst.center, R_outer, n_foils, ratio_outer)
-                            _, _, inner_cp = multi_foil_rosette(inst.center, R_inner, n_foils, ratio_inner)
-                            if not outer_cp or not inner_cp:
+                            if not outer_cp:
                                 outer_cp = _offset_cutout_path(inst.cutout_path, t_ros)
-                                inner_cp = _offset_cutout_path(inst.cutout_path, -t_ros)
                         else:
                             outer_cp = _offset_cutout_path(inst.cutout_path, t_ros)
+
+                        if n_foils >= 3 and ratio_inner >= min_ratio:
+                            _, _, inner_cp = multi_foil_rosette(inst.center, R_inner, n_foils, ratio_inner)
+                            if not inner_cp:
+                                inner_cp = _offset_cutout_path(inst.cutout_path, -t_ros)
+                        else:
                             inner_cp = _offset_cutout_path(inst.cutout_path, -t_ros)
 
                         outer_d = path_svg(outer_cp, close=True)
@@ -425,6 +476,129 @@ class SVGRenderer:
             d = " ".join(parts)
             p(root, d, stroke='none', fill='#333', fill_rule='evenodd',
               cls=f'pane-frame-l{level}')
+
+    def _render_thick_rosette_debug(self, root, win):
+        hw = win.width / 2
+        t = win.thickness
+        p = self._path
+        l = self._line
+
+        OUTER_COLOR = '#D32F2F'
+        CENTER_COLOR = '#388E3C'
+        INNER_COLOR = '#1976D2'
+
+        outer_mid = None
+        center_mid = None
+        inner_mid = None
+
+        for composed_win, inst in _walk_rosettes(win.root):
+            if inst.radius <= 0.01 or inst.boundary_arcs:
+                continue
+            if not inst.cutout_path or inst.cutout_radius <= 0:
+                continue
+
+            cx, cy, r = inst.center.x, inst.center.y, inst.radius
+            t_ros = t * 0.5
+            r_foil = inst.cutout_radius
+            n_foils = len(inst.arcs)
+            R_inner = r - t_ros
+            if R_inner <= 0.001:
+                continue
+
+            R_outer = r + t_ros
+            ratio_outer = 0.0
+            ratio_inner = 0.0
+            min_ratio = 0.0
+
+            if n_foils >= 3:
+                ratio_outer = (r_foil + t_ros) / R_outer
+                ratio_inner = (r_foil - t_ros) / R_inner
+                min_ratio = math.sin(math.pi / n_foils) / (1 + math.sin(math.pi / n_foils)) + 1e-12
+
+            from .geometry import multi_foil_rosette
+            if n_foils >= 3 and ratio_outer >= min_ratio:
+                _, _, outer_cp = multi_foil_rosette(inst.center, R_outer, n_foils, ratio_outer)
+                if not outer_cp:
+                    outer_cp = _offset_cutout_path(inst.cutout_path, t_ros)
+            else:
+                outer_cp = _offset_cutout_path(inst.cutout_path, t_ros)
+
+            if n_foils >= 3 and ratio_inner >= min_ratio:
+                _, _, inner_cp = multi_foil_rosette(inst.center, R_inner, n_foils, ratio_inner)
+                if not inner_cp:
+                    inner_cp = _offset_cutout_path(inst.cutout_path, -t_ros)
+            else:
+                inner_cp = _offset_cutout_path(inst.cutout_path, -t_ros)
+
+            # Center cutout (green)
+            center_d = path_svg(inst.cutout_path, close=True)
+            if center_d:
+                p(root, center_d, stroke=CENTER_COLOR, sw=0.012, fill='none',
+                  dash='0.06,0.04', cls='debug-cutout-center')
+                if center_mid is None and inst.cutout_path:
+                    a = inst.cutout_path[0]
+                    center_mid = Point((a.start.x + a.end.x) / 2,
+                                       (a.start.y + a.end.y) / 2)
+
+            # Outer offset (red)
+            outer_d = path_svg(outer_cp, close=True)
+            if outer_d:
+                p(root, outer_d, stroke=OUTER_COLOR, sw=0.012, fill='none',
+                  dash='0.06,0.04', cls='debug-cutout-outer')
+                if outer_mid is None and outer_cp:
+                    a = outer_cp[0]
+                    outer_mid = Point((a.start.x + a.end.x) / 2,
+                                      (a.start.y + a.end.y) / 2)
+
+            # Inner offset (blue)
+            inner_d = path_svg(inner_cp, close=True)
+            if inner_d:
+                p(root, inner_d, stroke=INNER_COLOR, sw=0.012, fill='none',
+                  dash='0.06,0.04', cls='debug-cutout-inner')
+                if inner_mid is None and inner_cp:
+                    a = inner_cp[0]
+                    inner_mid = Point((a.start.x + a.end.x) / 2,
+                                      (a.start.y + a.end.y) / 2)
+
+        # ── Legend ──
+        legend_x = hw + 0.3
+        legend_y_start = -0.3
+
+        items = [
+            ('Outer Offset', outer_mid, OUTER_COLOR),
+            ('Center Cutout', center_mid, CENTER_COLOR),
+            ('Inner Offset', inner_mid, INNER_COLOR),
+        ]
+
+        swatch_w = 0.25
+        spacing = 0.22
+        font_size = 0.10
+
+        for i, (label, pt, color) in enumerate(items):
+            if pt is None:
+                continue
+            y = legend_y_start + i * spacing
+
+            l(root, legend_x, y, legend_x + swatch_w, y,
+              stroke=color, sw=0.018, cls='debug-legend-swatch')
+
+            tx = legend_x + swatch_w + 0.05
+            label_w = len(label) * 0.065
+            ET.SubElement(root, 'rect', {
+                'x': f'{tx:.4f}', 'y': f'{y - 0.05:.4f}',
+                'width': f'{label_w + 0.04:.4f}', 'height': '0.10',
+                'fill': 'white', 'fill-opacity': '0.90',
+                'rx': '0.012', 'ry': '0.012',
+            })
+            ET.SubElement(root, 'text', {
+                'x': f'{tx + 0.02:.4f}', 'y': f'{y + font_size * 0.35:.4f}',
+                'fill': color, 'font-size': f'{font_size:.4f}',
+                'font-family': 'monospace', 'font-weight': 'bold',
+            }).text = label
+
+            l(root, legend_x + swatch_w * 0.3, y,
+              pt.x, pt.y, stroke='#999', sw=0.004, dash='0.03,0.05',
+              cls='debug-connect-line')
 
     def _render_debug(self, root, win):
         di = win.debug_info
