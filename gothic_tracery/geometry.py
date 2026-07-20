@@ -236,6 +236,7 @@ def _solve_trefoil_circles(
     pt_left: Point,
     pt_right: Point,
     side_length: float,
+    r: Optional[float] = None,
 ) -> Tuple[Optional[Point], Optional[Point], Optional[Point], float]:
     cx = (pt_left.x + pt_right.x) / 2.0
 
@@ -253,6 +254,16 @@ def _solve_trefoil_circles(
         if abs(i1.x) < 1e-12 and abs(i1.y) < 1e-12:
             return None
         return i1 if i1.dist(pt_left) < i2.dist(pt_left) else i2
+
+    if r is not None:
+        Ct = _compute_Ct(r)
+        if Ct is None:
+            return None, None, None, 0.0
+        Cl = _compute_Cl(r, Ct)
+        if Cl is None:
+            return None, None, None, 0.0
+        Cr = Point(2.0 * cx - Cl.x, Cl.y)
+        return Ct, Cl, Cr, r
 
     epsilon = 1e-12
     lo, hi = epsilon, side_length * 0.49
@@ -296,9 +307,10 @@ def convex_triangle_rosette(
     pt_left: Point,
     pt_right: Point,
     side_length: float,
+    foil_radius_ratio: float = 0.5,
     debug: Optional[DebugRecorder] = None,
     debug_group: str = 'convex_triangle',
-) -> Tuple[List[Arc], List[Arc], Point, float]:
+) -> Tuple[List[Arc], List[Arc], Point, float, float]:
     """
     Convex triangle rosette for the core equilateral triangle.
 
@@ -312,7 +324,12 @@ def convex_triangle_rosette(
     two circles.  The visible foil arcs (long way around each circle) form
     a scalloped trefoil boundary.
 
-    Returns (boundary_arcs, foil_arcs, centroid, radius).
+    foil_radius_ratio controls the foil circle radius as a fraction of
+    side_length.  The minimum (tangency) is ~0.24264; values below that
+    produce narrower foils with gaps between them.  Default 0.5 gives
+    the maximal mutually-tangent trefoil.
+
+    Returns (boundary_arcs, foil_arcs, centroid, radius, cutout_radius, cutout_path).
     """
     # ── Three boundary arcs: each centered at one vertex, radius = side_length ──
     boundaries = [
@@ -321,9 +338,16 @@ def convex_triangle_rosette(
         Arc(mt, pt_right, pt_left, long_way=False),    # right: center=pt_right
     ]
 
-    Ct, Cl, Cr, r = _solve_trefoil_circles(mt, pt_left, pt_right, side_length)
+    _EPS = 1e-12
+    # Find tangency r (maximal mutually-tangent trefoil) via binary search
+    _, _, _, r_tangent = _solve_trefoil_circles(mt, pt_left, pt_right, side_length)
+    min_ratio = r_tangent / side_length + _EPS
+    max_ratio = 0.3
+    effective_ratio = max(min_ratio, min(foil_radius_ratio, max_ratio))
+    r_target = effective_ratio * side_length
+    Ct, Cl, Cr, r = _solve_trefoil_circles(mt, pt_left, pt_right, side_length, r=r_target)
     if Cl is None:
-        return boundaries, [], Point(0.0, 0.0), 0.01
+        return boundaries, [], Point(0.0, 0.0), 0.01, 0.0, []
 
     # ── Tangent / contact points ────────────────────────────────────────
     def _tpt(c1, c2):
@@ -344,6 +368,50 @@ def convex_triangle_rosette(
         Arc(T_LR, Cl, T_LC, long_way=True),
     ]
 
+    # ── Central circle (centroid, radius = r) and cutout path ───────────
+    center = Point(0.0, (mt.y + pt_left.y + pt_right.y) / 3.0)
+    foil_centers = [Ct, Cl, Cr]
+    vertices = [mt, pt_left, pt_right]
+
+    # Compute intersection of each foil circle with the central circle
+    ci_a_list = []
+    ci_b_list = []
+    all_valid = True
+    for fc in foil_centers:
+        p1, p2 = circle_intersection(center, r, fc, r)
+        valid = not (abs(p1.x) < 1e-12 and abs(p1.y) < 1e-12)
+        if not valid:
+            all_valid = False
+            break
+        ci_a_list.append(p1)
+        ci_b_list.append(p2)
+
+    if all_valid:
+        # Assign ci_a/ci_b per foil so the long-way arc passes through the vertex
+        for i in range(3):
+            fc = foil_centers[i]
+            v = vertices[i]
+            a1 = math.atan2(ci_a_list[i].y - fc.y, ci_a_list[i].x - fc.x)
+            a2 = math.atan2(ci_b_list[i].y - fc.y, ci_b_list[i].x - fc.x)
+            a_v = math.atan2(v.y - fc.y, v.x - fc.x)
+            if (a_v - a1) % (2 * math.pi) <= (a2 - a1) % (2 * math.pi):
+                pass
+            else:
+                ci_a_list[i], ci_b_list[i] = ci_b_list[i], ci_a_list[i]
+
+        # 6-arc cutout path: foil arcs alternating with central short arcs
+        cutout_path = []
+        for i in range(3):
+            nxt = (i + 1) % 3
+            cutout_path.append(
+                Arc(ci_a_list[i], foil_centers[i], ci_b_list[i], long_way=True)
+            )
+            cutout_path.append(
+                Arc(ci_b_list[i], center, ci_a_list[nxt], long_way=False)
+            )
+    else:
+        cutout_path = list(foils)
+
     if debug:
         debug.point('mt', mt, debug_group)
         debug.point('pt_left', pt_left, debug_group)
@@ -357,11 +425,11 @@ def convex_triangle_rosette(
         debug.circle(Ct, r, debug_group)
         debug.circle(Cl, r, debug_group)
         debug.circle(Cr, r, debug_group)
+        debug.circle(center, r, debug_group)
 
-    center = Point(0.0, (mt.y + pt_left.y + pt_right.y) / 3.0)
     radius = max(0.01, r * 1.5)
 
-    return boundaries, foils, center, radius
+    return boundaries, foils, center, radius, r, cutout_path
 
 
 def offset_point(p: Point, center: Point, delta: float) -> Point:
@@ -422,7 +490,8 @@ def multi_foil_rosette(center: Point, radius: float, n: int,
     # Small epsilon ensures robust circle intersection at the minimum.
     _EPS = 1e-12
     min_ratio = math.sin(math.pi / n) / (1 + math.sin(math.pi / n)) + _EPS
-    effective_ratio = max(foil_radius_ratio, min_ratio)
+    max_ratio = 0.7
+    effective_ratio = max(min_ratio, min(foil_radius_ratio, max_ratio))
 
     r_foil = effective_ratio * radius
     d_center = max(0.0, radius - r_foil)  # distance from C to foil center

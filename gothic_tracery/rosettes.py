@@ -155,12 +155,15 @@ class ConvexTriangleRosette(RosetteGenerator):
                                 debug: Optional[DebugRecorder] = None,
                                 debug_group: str = 'convex_triangle') -> RosetteInstance:
         from .geometry import convex_triangle_rosette
-        boundary, foil_arcs, center, radius = convex_triangle_rosette(
+        boundary, foil_arcs, center, radius, cutout_radius, cutout_path = convex_triangle_rosette(
             mt, pt_left, pt_right, side_length,
+            foil_radius_ratio=self.foil_radius_ratio,
             debug=debug, debug_group=debug_group,
         )
         return RosetteInstance(center, radius, foil_arcs, tag,
-                               boundary_arcs=boundary)
+                               boundary_arcs=boundary,
+                               cutout_radius=cutout_radius,
+                               cutout_path=cutout_path)
 
 
 # ── ConvexTriangleLayout ───────────────────────────────────────────────────

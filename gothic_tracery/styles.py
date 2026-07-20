@@ -140,6 +140,7 @@ def _translate_ri(ri: RosetteInstance, dy: float) -> RosetteInstance:
         center=_translate_point(ri.center, dy), radius=ri.radius,
         arcs=[_translate_arc(a, dy) for a in ri.arcs], tag=ri.tag,
         boundary_arcs=[_translate_arc(a, dy) for a in ri.boundary_arcs],
+        cutout_path=[_translate_arc(a, dy) for a in ri.cutout_path],
     )
 
 

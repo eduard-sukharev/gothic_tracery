@@ -289,7 +289,14 @@ class SVGRenderer:
                          f"A {r:.4f} {r:.4f} 0 1 0 {cx-r:.4f} {cy:.4f}")
                     p(root, d, 'black', sw=0.025, cls='rosette-circle')
 
-                if inst.cutout_path:
+                if inst.boundary_arcs and inst.cutout_radius > 0.01:
+                    cx, cy, cr = inst.center.x, inst.center.y, inst.cutout_radius
+                    d = (f"M {cx-cr:.4f} {cy:.4f} "
+                         f"A {cr:.4f} {cr:.4f} 0 1 0 {cx+cr:.4f} {cy:.4f} "
+                         f"A {cr:.4f} {cr:.4f} 0 1 0 {cx-cr:.4f} {cy:.4f}")
+                    p(root, d, 'black', sw=0.025, cls='rosette-circle')
+
+                if inst.cutout_path and not inst.boundary_arcs:
                     cut_d = path_svg(inst.cutout_path, close=True)
                     if cut_d:
                         p(root, cut_d, '#888', sw=0.01, cls='cutout-path')
@@ -297,6 +304,12 @@ class SVGRenderer:
                 if inst.boundary_arcs:
                     p(root, path_svg(inst.boundary_arcs),
                       '#444', sw=0.02, cls='convex-triangle')
+                    if inst.arcs:
+                        foil_parts = [f"M {inst.arcs[0].start.x:.4f} {inst.arcs[0].start.y:.4f}"]
+                        for a in inst.arcs:
+                            foil_parts.append(arc_svg(a, a.long_way))
+                        foil_parts.append("Z")
+                        p(root, " ".join(foil_parts), '#888', sw=0.01, cls='foil-path')
 
             for child in node.children:
                 self._draw_node_thin(root, child, win)
@@ -419,6 +432,21 @@ class SVGRenderer:
                           stroke='none', fill='#333', fill_rule='evenodd',
                           cls='cutout-frame')
 
+                if inst.boundary_arcs and inst.cutout_radius > 0.01:
+                    cx, cy, cr = inst.center.x, inst.center.y, inst.cutout_radius
+                    t_ros = t * 0.5
+                    outer_r = cr + t_ros
+                    inner_r = cr - t_ros
+                    outer_c = (f"M {cx-outer_r:.4f} {cy:.4f} "
+                               f"A {outer_r:.4f} {outer_r:.4f} 0 1 0 {cx+outer_r:.4f} {cy:.4f} "
+                               f"A {outer_r:.4f} {outer_r:.4f} 0 1 0 {cx-outer_r:.4f} {cy:.4f}")
+                    inner_c = (f"M {cx-inner_r:.4f} {cy:.4f} "
+                               f"A {inner_r:.4f} {inner_r:.4f} 0 1 1 {cx+inner_r:.4f} {cy:.4f} "
+                               f"A {inner_r:.4f} {inner_r:.4f} 0 1 1 {cx-inner_r:.4f} {cy:.4f}")
+                    p(root, outer_c + " " + inner_c,
+                      stroke='none', fill='#333', fill_rule='evenodd',
+                      cls='rosette-ring')
+
                 if inst.boundary_arcs:
                     t_ros = t * 0.5
                     outer = _offset_triangle_boundary(inst.boundary_arcs, t_ros)
@@ -433,6 +461,31 @@ class SVGRenderer:
                     p(root, " ".join(outer_parts + inner_parts + ["Z"]),
                       stroke='none', fill='#333', fill_rule='evenodd',
                       cls='convex-triangle-ring')
+
+                    if inst.arcs:
+                        from .geometry import offset_arc
+                        outer_foils = _offset_cutout_path(inst.arcs, t_ros)
+                        inner_foils = [offset_arc(a, -t_ros) for a in inst.arcs]
+
+                        outer_foil_parts = [f"M {outer_foils[0].start.x:.4f} {outer_foils[0].start.y:.4f}"]
+                        for a in outer_foils:
+                            outer_foil_parts.append(arc_svg(a, a.long_way))
+                        outer_foil_parts.append("Z")
+
+                        n = len(inner_foils)
+                        inner_foil_parts = [f"M {inner_foils[-1].end.x:.4f} {inner_foils[-1].end.y:.4f}"]
+                        for i in range(n - 1, -1, -1):
+                            a = inner_foils[i]
+                            rev = Arc(a.end, a.center, a.start, a.long_way,
+                                      1 - a.sweep if a.sweep is not None else None)
+                            inner_foil_parts.append(arc_svg(rev, rev.long_way))
+                            if i > 0:
+                                prev = inner_foils[i - 1]
+                                inner_foil_parts.append(f"L {prev.end.x:.4f} {prev.end.y:.4f}")
+                        inner_foil_parts.append("Z")
+                        p(root, " ".join(outer_foil_parts + inner_foil_parts),
+                          stroke='none', fill='#333', fill_rule='evenodd',
+                          cls='foil-frame')
 
             # Recurse into children
             for child in node.children:
@@ -492,12 +545,13 @@ class SVGRenderer:
         inner_mid = None
 
         for composed_win, inst in _walk_rosettes(win.root):
-            if inst.radius <= 0.01 or inst.boundary_arcs:
+            if inst.radius <= 0.01:
                 continue
             if not inst.cutout_path or inst.cutout_radius <= 0:
                 continue
 
-            cx, cy, r = inst.center.x, inst.center.y, inst.radius
+            cx, cy = inst.center.x, inst.center.y
+            r = inst.cutout_radius if inst.boundary_arcs else inst.radius
             t_ros = t * 0.5
             r_foil = inst.cutout_radius
             n_foils = len(inst.arcs)
@@ -510,20 +564,20 @@ class SVGRenderer:
             ratio_inner = 0.0
             min_ratio = 0.0
 
-            if n_foils >= 3:
+            if n_foils >= 3 and not inst.boundary_arcs:
                 ratio_outer = (r_foil + t_ros) / R_outer
                 ratio_inner = (r_foil - t_ros) / R_inner
                 min_ratio = math.sin(math.pi / n_foils) / (1 + math.sin(math.pi / n_foils)) + 1e-12
 
             from .geometry import multi_foil_rosette
-            if n_foils >= 3 and ratio_outer >= min_ratio:
+            if n_foils >= 3 and not inst.boundary_arcs and ratio_outer >= min_ratio:
                 _, _, outer_cp = multi_foil_rosette(inst.center, R_outer, n_foils, ratio_outer)
                 if not outer_cp:
                     outer_cp = _offset_cutout_path(inst.cutout_path, t_ros)
             else:
                 outer_cp = _offset_cutout_path(inst.cutout_path, t_ros)
 
-            if n_foils >= 3 and ratio_inner >= min_ratio:
+            if n_foils >= 3 and not inst.boundary_arcs and ratio_inner >= min_ratio:
                 _, _, inner_cp = multi_foil_rosette(inst.center, R_inner, n_foils, ratio_inner)
                 if not inner_cp:
                     inner_cp = _offset_cutout_path(inst.cutout_path, -t_ros)
