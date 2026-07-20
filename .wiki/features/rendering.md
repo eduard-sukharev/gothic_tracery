@@ -5,7 +5,7 @@ status: "active"
 language: "default"
 source_paths:
   - "gothic_tracery/renderers.py"
-updated_at: "2026-07-19"
+updated_at: "2026-07-20"
 ---
 
 # SVG Rendering
@@ -26,9 +26,13 @@ SVGRenderer.render(win)
   └── _render_thick(win)  (thickness>0)
         └── _draw_node_thick(root, node, win, thickness)
               ├── ComposedWindow: draw outer arch frame (evenodd), rosette ring + cutout frame
-              │   (multi_foil_rosette for both outer/inner boundaries) + boundary arcs,
+              │   (cutout paths via multi_foil_rosette or _offset_cutout_path) + boundary arcs,
               │   recurse, mullions
               └── WindowPane: draw sub-arch frame, draw cusps (cutouts)
+
+  The renderer also has two debug passes gated on win.debug_info:
+  └── _render_debug(root, win)              — construction geometry (thin + thick)
+  └── _render_thick_rosette_debug(root, win) — cutout-path overlay with legend (thick only)
 ```
 
 ## Key behaviors
@@ -83,7 +87,22 @@ Border plane rendering using `fill-rule="evenodd"`. Active when `thickness > 0`.
 
 Each stone frame is an SVG `<path>` with two concentric outlines (outer + inner offset by `thickness/2`) of the same shape, filled with evenodd rule to create a ring.
 
-For rosettes with a trefoil cutout, the cutout-frame is constructed by calling `multi_foil_rosette()` twice — once for the outer boundary (radius `R + t_ros`, ratio `(r_foil + t_ros)/(R + t_ros)`) and once for the inner boundary (radius `R - t_ros`, ratio `(r_foil - t_ros)/(R - t_ros)`). Each uses its own ratio, ensuring both trefoils follow the inscribed-polygon construction appropriate for their radius. Falls back to `_offset_cutout_path()` when the inner ratio drops below the minimum for the foil count.
+### Rosette cutout frame
+
+For multi-foil rosettes, the cutout-frame is a single evenodd path combining an outer and inner concentric trefoil. Each boundary is generated independently:
+
+- **Outer**: `multi_foil_rosette(center, R + t_ros, n, (r_foil + t_ros)/(R + t_ros))` when the ratio is >= the per-N minimum; falls back to `_offset_cutout_path(inst.cutout_path, +t_ros)` otherwise.
+- **Inner**: `multi_foil_rosette(center, R - t_ros, n, (r_foil - t_ros)/(R - t_ros))` when the ratio is >= the per-N minimum; falls back to `_offset_cutout_path(inst.cutout_path, -t_ros)` otherwise.
+
+The two paths are selected independently in `_draw_node_thick()` (`renderers.py:396-405`).
+
+### `_offset_cutout_path`
+
+Offset a closed cutout path by delta (positive = outward). Each arc's radius changes by delta, start/end points move radially. Joints between adjacent offset circles are found via `circle_intersection()` where they exist. When offset circles don't intersect — which happens for the inner offset of wide-N, low-ratio rosettes (e.g. 4-foil at min_ratio ~0.414) — each arc keeps its independently-offset end/start and a **connecting arc** centered at the centroid bridges the gap (`renderers.py:98-141`). This mirrors the 2n-arc structure used by `multi_foil_rosette` for 3-foil layouts, ensuring correct foil arc radii throughout the path.
+
+### Convex triangle boundary
+
+Offset via `_offset_triangle_boundary()` (`renderers.py:67`): adjusts radii of the three boundary arcs by delta and recomputes vertices as circle-circle intersections.
 
 | Element | Fill | Class |
 |---|---|---|
@@ -92,6 +111,23 @@ For rosettes with a trefoil cutout, the cutout-frame is constructed by calling `
 | Rosette cutout frame | `#333` evenodd | `cutout-frame` |
 | Convex triangle boundary | `#333` evenodd | `convex-triangle-ring` |
 | Mullions | `#444` stroke | `mullion` |
+
+## Debug mode
+
+Two debug passes render when `win.debug_info` is non-None (`--debug` CLI flag):
+
+### Construction geometry (`_render_debug`)
+
+Dashed strokes for all recorded circles, lines, arcs, and labeled points from `DebugRecorder`. Rendered in both thin and thick modes. See [[debug-visualization]].
+
+### Rosette cutout overlay (`_render_thick_rosette_debug`)
+
+Thick-mode only. Draws the three concentric cutout paths for each multi-foil rosette as colored dashed strokes:
+- **Red** (`#D32F2F`): outer offset
+- **Green** (`#388E3C`): center (as-generated)
+- **Blue** (`#1976D2`): inner offset
+
+A legend in the right margin maps each color to its role, connected to the respective path midpoint. The viewBox is expanded by 1.8 units on the right to fit the legend.
 
 ## DXF and OpenSCAD
 

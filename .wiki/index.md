@@ -3,8 +3,8 @@ title: "Gothic Window Tracery — Wiki"
 type: "index"
 status: "active"
 language: "default"
-last_commit: "fa0b63eacdacb3bdc6e8c7d4a1da8cd2b7429d79"
-updated_at: "2026-07-19"
+last_commit: "5b2c499da3146f6efa338409b0b6f9a90ea182b2"
+updated_at: "2026-07-20"
 ---
 
 # Gothic Window Tracery
@@ -70,6 +70,7 @@ Detailed breakdown at [[two-layer-architecture]].
 - **Subtree translation on lowered ComposedWindow**: All internal children, cusps, and rosettes must be translated by dy. See `lowered-subtree-translation` bug-fix.
 - **Mullion start y in lowered sub-groups**: Must start at `node.outer_arch[0].start.y`, not `0.0`.
 - **Cutout path sweep direction**: 3-arc cutout uses `sweep=1` (CCW, outward through vertex), not `sweep=0` (CW, inward through ci_a). The `long_way` flag is based on CCW span, not CW span.
+- **_offset_cutout_path inner offset for short-path cutouts**: For 4+ foils at min ratio, the short-path cutout (4 arcs, no connecting arcs) has no intersecting adjacent circles when offset inward. The centroid-projection approach changes arc radii — `_offset_cutout_path` must insert connecting arcs centered at the rosette center to maintain correct foil arc radii. See `non-intersecting-offset-circles` bug-fix.
 - **graph.py**: Was deleted. The old PlanarGraph engine is gone — renderer walks the tree directly. See git history.
 
 ## Where do I look first?
@@ -89,7 +90,8 @@ Detailed breakdown at [[two-layer-architecture]].
 - [[lowered-subtree-translation]] — bug fix: lowered ComposedWindow must translate entire subtree
 - [[sub-window-edge-distribution]] — edge-to-edge distribution
 - [[svg-viewbox-cropping]] — viewBox computation fix
-- [[debug-visualization]] — construction geometry debug recorder
+  - [[debug-visualization]] — construction geometry debug recorder and rosette cutout overlay
+  - [[non-intersecting-offset-circles]] — bug fix: connecting arcs for non-intersecting offset foil circles
 - [[testing]] — smoke test suite
 - [[vermeulen-thesis-2021]] — alternative module-based PCG approach
 - [[havemann-fellner-2004]] — full paper text
