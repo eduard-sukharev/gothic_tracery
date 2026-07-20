@@ -42,7 +42,8 @@ class MultiFoilRosette(RosetteGenerator):
                                                                 debug=debug, debug_group=debug_group)
         return RosetteInstance(center, radius, arcs, tag,
                                 cutout_radius=cutout_radius,
-                                cutout_path=cutout_path)
+                                cutout_path=cutout_path,
+                                foil_radius_ratio=self.foil_radius_ratio)
 
 
 # ── RosetteLayout protocol ─────────────────────────────────────────────────
@@ -163,7 +164,8 @@ class ConvexTriangleRosette(RosetteGenerator):
         return RosetteInstance(center, radius, foil_arcs, tag,
                                boundary_arcs=boundary,
                                cutout_radius=cutout_radius,
-                               cutout_path=cutout_path)
+                               cutout_path=cutout_path,
+                               foil_radius_ratio=self.foil_radius_ratio)
 
 
 # ── ConvexTriangleLayout ───────────────────────────────────────────────────

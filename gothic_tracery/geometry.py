@@ -35,6 +35,12 @@ class Arc:
                 math.atan2(self.end.y - self.center.y, self.end.x - self.center.x))
 
 
+def normalize_foil_ratio(user_ratio: float, min_ratio: float, max_ratio: float) -> float:
+    """Linearly map user_ratio in [0, 1] to the valid range [min_ratio, max_ratio]."""
+    t = max(0.0, min(1.0, user_ratio))
+    return min_ratio + t * (max_ratio - min_ratio)
+
+
 def circle_intersection(c1: Point, r1: float, c2: Point, r2: float) -> Tuple[Point, Point]:
     d = c1.dist(c2)
     if d > r1 + r2 or d < abs(r1 - r2) or d == 0:
@@ -324,10 +330,9 @@ def convex_triangle_rosette(
     two circles.  The visible foil arcs (long way around each circle) form
     a scalloped trefoil boundary.
 
-    foil_radius_ratio controls the foil circle radius as a fraction of
-    side_length.  The minimum (tangency) is ~0.24264; values below that
-    produce narrower foils with gaps between them.  Default 0.5 gives
-    the maximal mutually-tangent trefoil.
+    foil_radius_ratio is normalized from [0, 1] into the valid range
+    [min_ratio, max_ratio] where min_ratio is the tangency point and
+    max_ratio = 0.3.  0.0 = tangent foils, 1.0 = widest foils.
 
     Returns (boundary_arcs, foil_arcs, centroid, radius, cutout_radius, cutout_path).
     """
@@ -343,7 +348,7 @@ def convex_triangle_rosette(
     _, _, _, r_tangent = _solve_trefoil_circles(mt, pt_left, pt_right, side_length)
     min_ratio = r_tangent / side_length + _EPS
     max_ratio = 0.3
-    effective_ratio = max(min_ratio, min(foil_radius_ratio, max_ratio))
+    effective_ratio = normalize_foil_ratio(foil_radius_ratio, min_ratio, max_ratio)
     r_target = effective_ratio * side_length
     Ct, Cl, Cr, r = _solve_trefoil_circles(mt, pt_left, pt_right, side_length, r=r_target)
     if Cl is None:
@@ -399,16 +404,74 @@ def convex_triangle_rosette(
             else:
                 ci_a_list[i], ci_b_list[i] = ci_b_list[i], ci_a_list[i]
 
-        # 6-arc cutout path: foil arcs alternating with central short arcs
-        cutout_path = []
-        for i in range(3):
-            nxt = (i + 1) % 3
-            cutout_path.append(
-                Arc(ci_a_list[i], foil_centers[i], ci_b_list[i], long_way=True)
-            )
-            cutout_path.append(
-                Arc(ci_b_list[i], center, ci_a_list[nxt], long_way=False)
-            )
+        # Check if foil-foil intersection points are outside the central
+        # circle.  When true, the cutout is just the 3 foil arcs between
+        # those points; otherwise we interleave central-circle arcs.
+        ff_pairs = [(Ct, Cl), (Cl, Cr), (Ct, Cr)]
+        ff_pts = [circle_intersection(a, r, b, r) for a, b in ff_pairs]
+        # Select the outer (farther-from-centroid) intersection per pair,
+        # matching the circle rosette's approach (multi_foil_rosette).
+        def _outer(pair):
+            p1, p2 = pair
+            return p1 if p1.dist(center) > p2.dist(center) else p2
+        P_AC = _outer(ff_pts[0])  # outer intersection of Ct and Cl
+        P_LR = _outer(ff_pts[1])  # outer intersection of Cl and Cr
+        P_CR = _outer(ff_pts[2])  # outer intersection of Ct and Cr
+        use_short_path = all(center.dist(p) > r for p in (P_AC, P_LR, P_CR))
+
+        if use_short_path:
+            # 3-arc path: each foil arc between its two outer foil-foil
+            # intersection points, ordered so the vertex lies in the CCW arc.
+            # Uses sweep=1 + long_way=(ccw_span>π), mirroring the circle
+            # rosette's proven approach (multi_foil_rosette lines 686-696).
+            # Order arcs so each end matches the next start:
+            # P_AC → P_CR (Ct) → P_LR (Cr) → P_AC (Cl) — closed path.
+            foil_defs = [
+                (Ct, [P_AC, P_CR], mt),       # top foil
+                (Cr, [P_CR, P_LR], pt_right), # right foil
+                (Cl, [P_LR, P_AC], pt_left),  # left foil
+            ]
+            cutout_path = []
+            for fc, (p_a, p_b), v in foil_defs:
+                a_pa = math.atan2(p_a.y - fc.y, p_a.x - fc.x)
+                a_pb = math.atan2(p_b.y - fc.y, p_b.x - fc.x)
+                a_v = math.atan2(v.y - fc.y, v.x - fc.x)
+                if (a_v - a_pa) % (2 * math.pi) <= (a_pb - a_pa) % (2 * math.pi):
+                    start, end = p_a, p_b
+                else:
+                    start, end = p_b, p_a
+                ccw = (math.atan2(end.y - fc.y, end.x - fc.x) -
+                       math.atan2(start.y - fc.y, start.x - fc.x)) % (2 * math.pi)
+                cutout_path.append(
+                    Arc(start, fc, end, long_way=ccw > math.pi, sweep=1)
+                )
+        else:
+            # 6-arc path: foil arcs (ci_b→ci_a, long way toward vertex)
+            # alternating with central short arcs (ci_a→ci_b_next), visiting
+            # foils in order 1 (left), 2 (right), 0 (top).
+            # Sweep is computed explicitly so the arc passes through the vertex.
+            order = [1, 2, 0]
+            cutout_path = []
+            for idx in range(3):
+                i = order[idx]
+                nxt = order[(idx + 1) % 3]
+                fc = foil_centers[i]
+                v = vertices[i]
+                a_start = math.atan2(ci_b_list[i].y - fc.y, ci_b_list[i].x - fc.x)
+                a_end = math.atan2(ci_a_list[i].y - fc.y, ci_a_list[i].x - fc.x)
+                a_v = math.atan2(v.y - fc.y, v.x - fc.x)
+                span_ccw = (a_end - a_start) % (2 * math.pi)
+                a_v_rel = (a_v - a_start) % (2 * math.pi)
+                if span_ccw > math.pi:
+                    sweep = 1 if a_v_rel <= span_ccw else 0
+                else:
+                    sweep = 0 if a_v_rel > span_ccw else 1
+                cutout_path.append(
+                    Arc(ci_b_list[i], fc, ci_a_list[i], long_way=True, sweep=sweep)
+                )
+                cutout_path.append(
+                    Arc(ci_a_list[i], center, ci_b_list[nxt], long_way=False)
+                )
     else:
         cutout_path = list(foils)
 
@@ -422,10 +485,23 @@ def convex_triangle_rosette(
         debug.point('T_LC', T_LC, debug_group)
         debug.point('T_TR', T_TR, debug_group)
         debug.point('T_LR', T_LR, debug_group)
+        debug.point('P0', T_LC, debug_group)
+        debug.point('P1', T_TR, debug_group)
+        debug.point('P2', T_LR, debug_group)
         debug.circle(Ct, r, debug_group)
         debug.circle(Cl, r, debug_group)
         debug.circle(Cr, r, debug_group)
         debug.circle(center, r, debug_group)
+        # Foil-foil circle intersection points (both for each pair)
+        for pair, name in [((Ct, Cl), 'Ct_Cl'), ((Cl, Cr), 'Cl_Cr'), ((Ct, Cr), 'Ct_Cr')]:
+            p1, p2 = circle_intersection(pair[0], r, pair[1], r)
+            if not (abs(p1.x) < 1e-12 and abs(p1.y) < 1e-12):
+                debug.point(f'{name}_0', p1, debug_group)
+                debug.point(f'{name}_1', p2, debug_group)
+        if all_valid:
+            for i in range(3):
+                debug.point(f'ci{i}_a', ci_a_list[i], debug_group)
+                debug.point(f'ci{i}_b', ci_b_list[i], debug_group)
 
     radius = max(0.01, r * 1.5)
 
@@ -460,7 +536,8 @@ def multi_foil_rosette(center: Point, radius: float, n: int,
                        foil_radius_ratio: float = 0.5,
                        orientation: str = 'standing',
                        debug: Optional[DebugRecorder] = None,
-                        debug_group: str = 'rosette') -> Tuple[List[Arc], float, List[Arc]]:
+                       debug_group: str = 'rosette',
+                       skip_normalize: bool = False) -> Tuple[List[Arc], float, List[Arc]]:
     """
     Generate multi-foil rosette using inscribed-polygon construction.
 
@@ -470,10 +547,11 @@ def multi_foil_rosette(center: Point, radius: float, n: int,
     The outer (long) arc of each foil circle between its two neighboring
     intersection points forms one foil lobe.
 
-    When foil_radius_ratio = 0.5 (default), each foil circle passes through
-    the rosette center, adjacent circles intersect there and at one other
-    point.  Larger values (max 1.0) produce wider foils, smaller values
-    narrower foils.
+    foil_radius_ratio is normalized from [0, 1] into the valid range
+    [min_ratio, max_ratio] where min_ratio is the tangency point and
+    max_ratio = 0.7.  0.0 = tangent foils, 1.0 = widest foils.
+    When skip_normalize=True, foil_radius_ratio is used directly (clamped
+    to [min_ratio, max_ratio]) — for re-generating offset rings.
 
     Returns (foil arcs, cutout_radius, cutout_path) where cutout_path is a
     list of arcs forming a trefoil-shaped closed path (empty when no cutout).
@@ -491,7 +569,10 @@ def multi_foil_rosette(center: Point, radius: float, n: int,
     _EPS = 1e-12
     min_ratio = math.sin(math.pi / n) / (1 + math.sin(math.pi / n)) + _EPS
     max_ratio = 0.7
-    effective_ratio = max(min_ratio, min(foil_radius_ratio, max_ratio))
+    if skip_normalize:
+        effective_ratio = max(min_ratio, min(foil_radius_ratio, max_ratio))
+    else:
+        effective_ratio = normalize_foil_ratio(foil_radius_ratio, min_ratio, max_ratio)
 
     r_foil = effective_ratio * radius
     d_center = max(0.0, radius - r_foil)  # distance from C to foil center

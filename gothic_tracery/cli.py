@@ -93,7 +93,7 @@ def create_parser():
     parser.add_argument('--thickness', type=float, default=0.08,
                         help='Stone border thickness (default: 0.08; 0 = thin mode)')
     parser.add_argument('--foil-radius-ratio', type=float, default=0.5,
-                        help='Foil circle radius as fraction of rosette radius '
+                        help='Foil size: 0.0 = tangent foils, 1.0 = widest '
                              '(default: 0.5)')
     parser.add_argument('--debug', action='store_true',
                         help='Render construction geometry (circles, lines, labeled points)')
