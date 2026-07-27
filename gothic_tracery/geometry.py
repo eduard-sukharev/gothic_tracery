@@ -229,11 +229,11 @@ def generate_pane_cusps(arch_arcs: List[Arc], left_x: float, right_x: float,
     # The arch sub-segments (mL→L_arch, R_arch→mR) are already drawn by the
     # renderer's existing arch path; we only return the 5 circle arcs.
     return [
-        [Arc(L_arch, Cl, T_LC, long_way=False)],   # left circle
-        [Arc(T_LC, Ct, T_tl, long_way=False)],      # top circle
-        [Arc(T_tl, Ct, T_tr, long_way=False)],       # top circle
-        [Arc(T_tr, Ct, T_RC, long_way=False)],       # top circle
-        [Arc(T_RC, Cr, R_arch, long_way=False)],     # right circle
+        [Arc(L_arch, Cl, T_LC, long_way=True)],   # left circle
+        [Arc(T_LC, Ct, T_tl, long_way=True)],      # top circle
+        [Arc(T_tl, Ct, T_tr, long_way=True)],       # top circle
+        [Arc(T_tr, Ct, T_RC, long_way=True)],       # top circle
+        [Arc(T_RC, Cr, R_arch, long_way=True)],     # right circle
     ]
 
 

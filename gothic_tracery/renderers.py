@@ -6,6 +6,7 @@ import math
 import xml.etree.ElementTree as ET
 from typing import List
 
+from .debug import DebugRecorder
 from .geometry import Point, Arc, pointed_arch, circle_intersection, offset_point
 from .types import WindowGeometry, ComposedWindow, WindowPane, RosetteInstance
 
@@ -329,9 +330,12 @@ class SVGRenderer:
             p(root, path_svg(node.arch, close=False), '#444', sw=0.02, cls='sub-arch')
 
             for cusp_arcs in node.cutouts:
+                if not cusp_arcs:
+                    continue
+                cusp_parts = [f"M {cusp_arcs[0].start.x:.4f} {cusp_arcs[0].start.y:.4f}"]
                 for a in cusp_arcs:
-                    p(root, f"M {a.start.x:.4f} {a.start.y:.4f} {arc_svg(a, a.long_way)}",
-                      '#555', sw=0.015, cls='cusp')
+                    cusp_parts.append(arc_svg(a, a.long_way))
+                p(root, " ".join(cusp_parts), '#555', sw=0.015, cls='cusp')
 
     # ── Thick mode — filled stone frames with offset paths ───────────────
 
@@ -350,7 +354,15 @@ class SVGRenderer:
             vb_h = (win.height + margin) - min_y
             root.set('viewBox', f'{min_x} {min_y} {vb_w} {vb_h}')
 
-        self._draw_node_thick(root, win.root, win, level=0)
+        thick_debug = DebugRecorder(active=win.debug_info is not None)
+        self._draw_node_thick(root, win.root, win, level=0, thick_debug=thick_debug)
+
+        if thick_debug.active and win.debug_info is not None:
+            di = thick_debug.to_debug_info()
+            win.debug_info.points.extend(di.points)
+            win.debug_info.circles.extend(di.circles)
+            win.debug_info.lines.extend(di.lines)
+            win.debug_info.arcs.extend(di.arcs)
 
         self._render_debug(root, win)
 
@@ -360,7 +372,7 @@ class SVGRenderer:
         ET.ElementTree(root).write(output_path, encoding='utf-8', xml_declaration=True)
         print(f"  -> {output_path}")
 
-    def _draw_node_thick(self, root, node, win, level=0):
+    def _draw_node_thick(self, root, node, win, level=0, thick_debug=None):
         p = self._path
         t = win.thickness
 
@@ -472,7 +484,7 @@ class SVGRenderer:
 
             # Recurse into children
             for child in node.children:
-                self._draw_node_thick(root, child, win, level + 1)
+                self._draw_node_thick(root, child, win, level + 1, thick_debug=thick_debug)
 
                 # Mullions between siblings at this level
                 if child != node.children[-1]:
@@ -492,12 +504,31 @@ class SVGRenderer:
                 win.excess, half, -half
             )
 
-            # Cusps from inner offset arch (continuous perpendicular offset)
-            from .geometry import generate_pane_cusps
-            pane_center = pointed_arch(Point(node.x_left, base_y), Point(node.x_right, base_y), win.excess)
-            inner_arch = _offset_arch_continuous(pane_center, -half)
-            inner_cusps = generate_pane_cusps(inner_arch, node.x_left, node.x_right,
-                                               len(node.cutouts) if node.cutouts else 0)
+            # Offset original cusp arcs by half (same centers, adjusted radii)
+            all_cusp_arcs = [a for group in node.cutouts for a in group]
+            inner_cusps = []
+            if all_cusp_arcs:
+                cusp_r = all_cusp_arcs[0].radius()
+                r_new = max(0.001, cusp_r - half)
+                def _radial(pt, center):
+                    v = Point(pt.x - center.x, pt.y - center.y)
+                    nd = math.hypot(v.x, v.y)
+                    if nd < 1e-12:
+                        return Point(center.x + r_new, center.y)
+                    return Point(center.x + r_new * v.x / nd,
+                                 center.y + r_new * v.y / nd)
+                for group in node.cutouts:
+                    offset_group = []
+                    for a in group:
+                        offset_group.append(
+                            Arc(_radial(a.start, a.center), a.center,
+                                _radial(a.end, a.center),
+                                a.long_way, a.sweep)
+                        )
+                    inner_cusps.append(offset_group)
+                if thick_debug and thick_debug.active:
+                    for a in all_cusp_arcs:
+                        thick_debug.circle(a.center, r_new, 'thick_cusps')
 
             parts = [frame_d]
             for cusp_group in inner_cusps:
