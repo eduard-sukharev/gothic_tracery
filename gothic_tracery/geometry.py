@@ -129,20 +129,25 @@ def _arc_point(arc: Arc, t: float) -> Point:
 def generate_pane_cusps(arch_arcs: List[Arc], left_x: float, right_x: float,
                         n_cusps: int = 3,
                         debug: Optional[DebugRecorder] = None,
-                        debug_group: str = 'cusps') -> List[List[Arc]]:
+                        debug_group: str = 'cusps'):
     """
     Generate cusp cutouts under a pointed arch for a window pane.
 
-    Each cusp is a single circular arc that protrudes from the arch into the
-    glass below.  Returns an empty list when n_cusps == 0.
+    Returns (cutouts, cusp_geometry) where:
+      cutouts       — List[List[Arc]], the center-line cusp arcs (empty when
+                      n_cusps == 0).
+      cusp_geometry — CuspGeometry namedtuple when n_cusps == 3, else None.
 
     Three cusps (trefoil): three equal circles of radius r, each tangent to
     the respective arch arc.  Top circle is centered on the pane centerline
     and tangent to both arch arcs.  Side circles are tangent to their arch
     arc and to the top circle.  All circles have the same radius.
     """
+    # Import here to avoid circular import (types → geometry → types).
+    from .types import CuspGeometry
+
     if n_cusps == 0 or len(arch_arcs) < 2:
-        return []
+        return [], None
 
     left_arc = arch_arcs[0]
     right_arc = arch_arcs[-1]
@@ -164,20 +169,20 @@ def generate_pane_cusps(arch_arcs: List[Arc], left_x: float, right_x: float,
     if n_cusps == 1:
         r_foil = span * 0.12
         if r_arch <= r_foil:
-            return []
+            return [], None
         A = r_arch - r_foil
         dx = cx - mR.x
         dy_sq = A * A - dx * dx
         if dy_sq <= 0:
-            return []
+            return [], None
         cy = mR.y - math.sqrt(dy_sq)
         fc = Point(cx, cy)
         left_t = _tangent(mR, fc)
         right_t = _tangent(mL, fc)
-        return [[Arc(left_t, fc, right_t)]]
+        return [[Arc(left_t, fc, right_t)]], None
 
     if n_cusps < 3:
-        return []
+        return [], None
 
     # ── Three-cusp trefoil: circles positioned via convex triangle rosette ──
     pL = left_arc.start
@@ -186,7 +191,7 @@ def generate_pane_cusps(arch_arcs: List[Arc], left_x: float, right_x: float,
 
     Ct, Cl, Cr, cusp_r = _solve_trefoil_circles(pt, pL, pR, span)
     if Cl is None:
-        return []
+        return [], None
 
     # ── Tangent / contact points ──────────────────────────────────────────
     def _arch_tangent(cusp_center: Point, arch_center: Point) -> Point:
@@ -221,19 +226,137 @@ def generate_pane_cusps(arch_arcs: List[Arc], left_x: float, right_x: float,
         debug.point('T_tl', T_tl, debug_group)
         debug.point('T_tr', T_tr, debug_group)
         debug.point('T_RC', T_RC, debug_group)
-        debug.circle(Ct, cusp_r, debug_group)
-        debug.circle(Cl, cusp_r, debug_group)
-        debug.circle(Cr, cusp_r, debug_group)
 
     # ── Build the 5 arcs on cusp circles ──────────────────────────────────
     # The arch sub-segments (mL→L_arch, R_arch→mR) are already drawn by the
     # renderer's existing arch path; we only return the 5 circle arcs.
-    return [
+    cutouts = [
         [Arc(L_arch, Cl, T_LC, long_way=True)],   # left circle
         [Arc(T_LC, Ct, T_tl, long_way=True)],      # top circle
         [Arc(T_tl, Ct, T_tr, long_way=True)],       # top circle
         [Arc(T_tr, Ct, T_RC, long_way=True)],       # top circle
         [Arc(T_RC, Cr, R_arch, long_way=True)],     # right circle
+    ]
+    geom = CuspGeometry(Cl=Cl, Ct=Ct, Cr=Cr, cusp_r=cusp_r,
+                        mR=mR, mL=mL, r_arch=r_arch)
+    return cutouts, geom
+
+
+def _cusp_open_path(Cl: 'Point', Ct: 'Point', Cr: 'Point',
+                    r_cusp: float,
+                    left_ep: 'Point', right_ep: 'Point') -> List[Arc]:
+    """
+    Build the 3- or 6-arc open path for one offset level of the pane cusps.
+
+    Mirrors convex_triangle_rosette's cutout-path logic but produces an open
+    path from left_ep (on Cl) to right_ep (on Cr) rather than a closed loop.
+
+    3-arc mode  — foil-foil outer intersections lie outside the central circle:
+        left_ep → (Cl) → P_ClCt → (Ct) → P_CtCr → (Cr) → right_ep
+
+    6-arc mode  — foil-foil outer intersections fall inside the central circle:
+        left_ep → (Cl) → C0_Cl  → (C0) → C0_Ct → (Ct) → C0_Ct
+                       → (C0) → C0_Cr → (Cr) → right_ep
+    """
+    centroid = Point(
+        (Cl.x + Ct.x + Cr.x) / 3.0,
+        (Cl.y + Ct.y + Cr.y) / 3.0,
+    )
+
+    # ── Foil-foil outer intersections (farther from centroid) ────────────
+    def _outer_isect(ca, cb):
+        p1, p2 = circle_intersection(ca, r_cusp, cb, r_cusp)
+        if abs(p1.x) < 1e-12 and abs(p1.y) < 1e-12:
+            return None, None
+        return (p1, p2) if p1.dist(centroid) > p2.dist(centroid) else (p2, p1)
+
+    P_ClCt_out, _ = _outer_isect(Cl, Ct)
+    P_CtCr_out, _ = _outer_isect(Ct, Cr)
+    P_ClCr_out, _ = _outer_isect(Cl, Cr)
+
+    # Try 3-arc mode when foil-foil outer intersections exist and are
+    # far enough from centroid that the arc bulges outward.
+    if P_ClCt_out is not None and P_CtCr_out is not None:
+        use_3arc = (centroid.dist(P_ClCt_out) > r_cusp and
+                    centroid.dist(P_CtCr_out) > r_cusp and
+                    (P_ClCr_out is None or centroid.dist(P_ClCr_out) > r_cusp))
+        if use_3arc:
+            # ── 3-arc open path ──────────────────────────────────────────
+            # Arc on Cl: left_ep → P_ClCt_out  (long-way, bulging outward)
+            # Arc on Ct: P_ClCt_out → P_CtCr_out
+            # Arc on Cr: P_CtCr_out → right_ep
+            def _arc_through_vertex(fc, start, end, vertex):
+                """Arc on circle fc from start→end, long-way if vertex is in CCW span."""
+                a_s = math.atan2(start.y - fc.y, start.x - fc.x)
+                a_e = math.atan2(end.y - fc.y, end.x - fc.x)
+                a_v = math.atan2(vertex.y - fc.y, vertex.x - fc.x)
+                ccw = (a_e - a_s) % (2 * math.pi)
+                a_v_rel = (a_v - a_s) % (2 * math.pi)
+                long_way = a_v_rel > ccw
+                sweep = 1 if not long_way else 0
+                return Arc(start, fc, end, long_way=long_way, sweep=sweep)
+
+            Cl_out = Point(Cl.x + (Cl.x - centroid.x), Cl.y + (Cl.y - centroid.y))
+            Ct_out = Point(Ct.x + (Ct.x - centroid.x), Ct.y + (Ct.y - centroid.y))
+            Cr_out = Point(Cr.x + (Cr.x - centroid.x), Cr.y + (Cr.y - centroid.y))
+
+            return [
+                _arc_through_vertex(Cl, left_ep,    P_ClCt_out, Cl_out),
+                _arc_through_vertex(Ct, P_ClCt_out, P_CtCr_out, Ct_out),
+                _arc_through_vertex(Cr, P_CtCr_out, right_ep,   Cr_out),
+            ]
+
+    # ── 6-arc open path via central circle ──────────────────────────
+    # Intersections of each cusp circle with the central circle.
+    # ci_a = the non-vertex-side point (closer to centroid);
+    # ci_b = the vertex-side point (farther from centroid).
+    # The foil arcs go ci_b→ci_a long-way (bulging outward toward
+    # the vertex); the central arcs go ci_a→ci_b_next short-way.
+    foil_centers = [Cl, Ct, Cr]
+    ci_a = []
+    ci_b = []
+    for fc in foil_centers:
+        p1, p2 = circle_intersection(centroid, r_cusp, fc, r_cusp)
+        if abs(p1.x) < 1e-12 and abs(p1.y) < 1e-12:
+            return []  # degenerate
+        # vertex direction = away from centroid
+        v_dir = Point(fc.x + (fc.x - centroid.x), fc.y + (fc.y - centroid.y))
+        a1 = math.atan2(p1.y - fc.y, p1.x - fc.x)
+        a2 = math.atan2(p2.y - fc.y, p2.x - fc.x)
+        a_v = math.atan2(v_dir.y - fc.y, v_dir.x - fc.x)
+        # ci_a is the non-vertex-side point (closer to centroid).
+        # The vertex is NOT in the CCW span from ci_a to ci_b, so it
+        # IS in the long-way arc from ci_b→ci_a (the foil arc).
+        if (a_v - a1) % (2 * math.pi) <= (a2 - a1) % (2 * math.pi):
+            ci_a.append(p1); ci_b.append(p2)
+        else:
+            ci_a.append(p2); ci_b.append(p1)
+
+    # Path: left_ep →(Cl)→ ci_b[Cl] →(C0)→ ci_a[Ct] →(Ct)→ ci_b[Ct]
+    #              →(C0)→ ci_a[Cr] →(Cr)→ right_ep
+    # Cl/Cr short arcs connect to the vertex-side point (ci_b) on Cl and
+    # the centroid-side point (ci_a) on Cr.  Ct arcs go ci_a→ci_b (long-way
+    # outward bulge).  Central arcs always go short-way.
+    def _foil_arc(fc, start, end, vertex_dir):
+        a_s = math.atan2(start.y - fc.y, start.x - fc.x)
+        a_e = math.atan2(end.y - fc.y, end.x - fc.x)
+        a_v = math.atan2(vertex_dir.y - fc.y, vertex_dir.x - fc.x)
+        ccw = (a_e - a_s) % (2 * math.pi)
+        a_v_rel = (a_v - a_s) % (2 * math.pi)
+        long_way = a_v_rel > ccw
+        sweep = 1 if not long_way else 0
+        return Arc(start, fc, end, long_way=long_way, sweep=sweep)
+
+    Cl_out = Point(Cl.x + (Cl.x - centroid.x), Cl.y + (Cl.y - centroid.y))
+    Ct_out = Point(Ct.x + (Ct.x - centroid.x), Ct.y + (Ct.y - centroid.y))
+    Cr_out = Point(Cr.x + (Cr.x - centroid.x), Cr.y + (Cr.y - centroid.y))
+
+    return [
+        Arc(left_ep, Cl, ci_b[0], long_way=False),           # Cl: short arc
+        Arc(ci_b[0], centroid, ci_a[1], long_way=False),     # C0: short
+        _foil_arc(Ct, ci_a[1],  ci_b[1], Ct_out),           # Ct: vertex-direction-based
+        Arc(ci_b[1], centroid, ci_a[2], long_way=False),     # C0: short
+        Arc(ci_a[2], Cr, right_ep, long_way=False),          # Cr: short arc
     ]
 
 

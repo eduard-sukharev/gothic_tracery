@@ -6,8 +6,8 @@ import math
 import xml.etree.ElementTree as ET
 from typing import List
 
-from .debug import DebugRecorder
-from .geometry import Point, Arc, pointed_arch, circle_intersection, offset_point
+from .debug import DebugRecorder, DebugRole, ROLE_COLORS
+from .geometry import Point, Arc, pointed_arch, circle_intersection, offset_point, _cusp_open_path
 from .types import WindowGeometry, ComposedWindow, WindowPane, RosetteInstance
 
 
@@ -504,41 +504,136 @@ class SVGRenderer:
                 win.excess, half, -half
             )
 
-            # Offset original cusp arcs by half (same centers, adjusted radii)
-            all_cusp_arcs = [a for group in node.cutouts for a in group]
-            inner_cusps = []
-            if all_cusp_arcs:
-                cusp_r = all_cusp_arcs[0].radius()
-                r_new = max(0.001, cusp_r - half)
-                def _radial(pt, center):
-                    v = Point(pt.x - center.x, pt.y - center.y)
+            # Build offset cusp paths using the 3/6-arc central-circle construction
+            cg = node.cusp_geometry  # CuspGeometry or None
+            if cg is not None:
+                cusp_r  = cg.cusp_r
+                r_outer = cusp_r + half
+                r_inner = max(0.001, cusp_r - half)
+                r_arch_outer = cg.r_arch + half
+                r_arch_inner = max(0.001, cg.r_arch - half)
+
+                def _arch_cusp_ep(arch_center, r_arch_off, cusp_center, r_cusp_off):
+                    """Intersection of offset arch circle × offset cusp circle.
+                    Returns the point closer to the cusp center (inside the arch)."""
+                    p1, p2 = circle_intersection(arch_center, r_arch_off,
+                                                 cusp_center, r_cusp_off)
+                    if abs(p1.x) < 1e-12 and abs(p1.y) < 1e-12:
+                        # Circles may be internally tangent (cusp sits inside
+                        # arch).  Compute the point on the arch circle in the
+                        # direction of the cusp center.
+                        v = Point(cusp_center.x - arch_center.x,
+                                  cusp_center.y - arch_center.y)
+                        nd = math.hypot(v.x, v.y)
+                        if nd < 1e-12:
+                            return None
+                        return Point(arch_center.x + r_arch_off * v.x / nd,
+                                     arch_center.y + r_arch_off * v.y / nd)
+                    return p1 if p1.dist(cusp_center) < p2.dist(cusp_center) else p2
+
+                left_ep_outer  = _arch_cusp_ep(cg.mR, r_arch_outer, cg.Cl, r_outer)
+                right_ep_outer = _arch_cusp_ep(cg.mL, r_arch_outer, cg.Cr, r_outer)
+                left_ep_inner  = _arch_cusp_ep(cg.mR, r_arch_inner, cg.Cl, r_inner)
+                right_ep_inner = _arch_cusp_ep(cg.mL, r_arch_inner, cg.Cr, r_inner)
+
+                outer_arcs = (
+                    _cusp_open_path(cg.Cl, cg.Ct, cg.Cr, r_outer,
+                                    left_ep_outer, right_ep_outer)
+                    if left_ep_outer and right_ep_outer else []
+                )
+                inner_arcs = (
+                    _cusp_open_path(cg.Cl, cg.Ct, cg.Cr, r_inner,
+                                    left_ep_inner, right_ep_inner)
+                    if left_ep_inner and right_ep_inner else []
+                )
+
+                if outer_arcs and inner_arcs:
+                    # Single continuous path: outer arcs → L to inner → reversed inner → L to outer
+                    parts = [f"M {outer_arcs[0].start.x:.4f} {outer_arcs[0].start.y:.4f}"]
+                    for a in outer_arcs:
+                        parts.append(arc_svg(a, a.long_way))
+                    # Vertical closing: outer right → inner right
+                    parts.append(f"L {inner_arcs[-1].end.x:.4f} {inner_arcs[-1].end.y:.4f}")
+                    # Reversed inner arcs (right to left)
+                    for a in reversed(inner_arcs):
+                        rev = Arc(a.end, a.center, a.start, a.long_way,
+                                  1 - a.sweep if a.sweep is not None else None)
+                        parts.append(arc_svg(rev, rev.long_way))
+                    # Vertical closing: inner left → outer left
+                    parts.append(f"L {outer_arcs[0].start.x:.4f} {outer_arcs[0].start.y:.4f}")
+                    parts.append("Z")
+                    parts = [frame_d, " ".join(parts)]
+                else:
+                    parts = [frame_d]
+
+                if thick_debug and thick_debug.active:
+                    cnames = ['Cl', 'Ct', 'Cr']
+                    cusp_centers = [cg.Cl, cg.Ct, cg.Cr]
+                    centroid = Point(
+                        (cg.Cl.x + cg.Ct.x + cg.Cr.x) / 3.0,
+                        (cg.Cl.y + cg.Ct.y + cg.Cr.y) / 3.0,
+                    )
+                    # Cusp circles at all three levels
+                    for cc in cusp_centers:
+                        thick_debug.circle(cc, cusp_r,  'center_line')
+                        thick_debug.circle(cc, r_outer, 'outer_offset')
+                        thick_debug.circle(cc, r_inner, 'inner_offset')
+                    # Central circle at all three levels
+                    thick_debug.circle(centroid, cusp_r,  'center_line')
+                    thick_debug.circle(centroid, r_outer, 'outer_offset')
+                    thick_debug.circle(centroid, r_inner, 'inner_offset')
+                    thick_debug.point('C0', centroid, 'center_line')
+                    # Arch × cusp endpoints
+                    for r_cusp_off, r_arch_off, sfx, grp in [
+                            (r_outer, r_arch_outer, '_o', 'outer_offset'),
+                            (r_inner, r_arch_inner, '_i', 'inner_offset')]:
+                        for arch_c, side, cc, cn in [
+                                (cg.mR, 'L', cg.Cl, 'Cl'),
+                                (cg.mL, 'R', cg.Cr, 'Cr')]:
+                            ep = _arch_cusp_ep(arch_c, r_arch_off, cc, r_cusp_off)
+                            if ep:
+                                thick_debug.point(f'{side}arc_{cn}{sfx}', ep, grp)
+                    # Central circle × cusp circle intersections at all three levels
+                    for cc, cn in zip(cusp_centers, cnames):
+                        for r_level, sfx, grp in [
+                                (cusp_r, '', 'center_line'),
+                                (r_outer, '_o', 'outer_offset'),
+                                (r_inner, '_i', 'inner_offset')]:
+                            p1, p2 = circle_intersection(centroid, r_level, cc, r_level)
+                            if abs(p1.x) > 1e-12 or abs(p1.y) > 1e-12:
+                                thick_debug.point(f'C0_{cn}{sfx}_a', p1, grp)
+                                thick_debug.point(f'C0_{cn}{sfx}_b', p2, grp)
+            else:
+                parts = [frame_d]
+
+            if thick_debug and thick_debug.active:
+                # Side arch arcs: center lines + inner/outer offset lines
+                left_arch = node.arch[0]
+                right_arch = node.arch[-1]
+                r_arch = left_arch.radius()
+                mR = left_arch.center
+                mL = right_arch.center
+                # Center lines
+                thick_debug.arc(left_arch.start, left_arch.end, mR, 'center_line')
+                thick_debug.arc(right_arch.start, right_arch.end, mL, 'center_line')
+                thick_debug.point('mR', mR, 'center_line')
+                thick_debug.point('mL', mL, 'center_line')
+                # Inner/outer offset lines
+                def _arch_radial(pt, c, r):
+                    v = Point(pt.x - c.x, pt.y - c.y)
                     nd = math.hypot(v.x, v.y)
                     if nd < 1e-12:
-                        return Point(center.x + r_new, center.y)
-                    return Point(center.x + r_new * v.x / nd,
-                                 center.y + r_new * v.y / nd)
-                for group in node.cutouts:
-                    offset_group = []
-                    for a in group:
-                        offset_group.append(
-                            Arc(_radial(a.start, a.center), a.center,
-                                _radial(a.end, a.center),
-                                a.long_way, a.sweep)
-                        )
-                    inner_cusps.append(offset_group)
-                if thick_debug and thick_debug.active:
-                    for a in all_cusp_arcs:
-                        thick_debug.circle(a.center, r_new, 'thick_cusps')
-
-            parts = [frame_d]
-            for cusp_group in inner_cusps:
-                if not cusp_group:
-                    continue
-                cusp_parts = [f"M {cusp_group[0].start.x:.4f} {cusp_group[0].start.y:.4f}"]
-                for a in cusp_group:
-                    cusp_parts.append(arc_svg(a, a.long_way))
-                cusp_parts.append("Z")
-                parts.append(" ".join(cusp_parts))
+                        return Point(c.x + r, c.y)
+                    return Point(c.x + r * v.x / nd, c.y + r * v.y / nd)
+                for arch, center in [(left_arch, mR), (right_arch, mL)]:
+                    r_off_outer = r_arch + half
+                    r_off_inner = max(0.001, r_arch - half)
+                    s_outer = _arch_radial(arch.start, center, r_off_outer)
+                    e_outer = _arch_radial(arch.end, center, r_off_outer)
+                    s_inner = _arch_radial(arch.start, center, r_off_inner)
+                    e_inner = _arch_radial(arch.end, center, r_off_inner)
+                    thick_debug.arc(s_outer, e_outer, center, 'outer_offset')
+                    thick_debug.arc(s_inner, e_inner, center, 'inner_offset')
 
             d = " ".join(parts)
             p(root, d, stroke='none', fill='#333', fill_rule='evenodd',
@@ -550,9 +645,9 @@ class SVGRenderer:
         p = self._path
         l = self._line
 
-        OUTER_COLOR = '#D32F2F'
-        CENTER_COLOR = '#388E3C'
-        INNER_COLOR = '#1976D2'
+        OUTER_COLOR = ROLE_COLORS[DebugRole.OUTER_OFFSET]
+        CENTER_COLOR = ROLE_COLORS[DebugRole.CENTER_LINE]
+        INNER_COLOR = ROLE_COLORS[DebugRole.INNER_OFFSET]
 
         outer_mid = None
         center_mid = None
@@ -711,14 +806,14 @@ class SVGRenderer:
             tx = x + 0.04
             ty = y - 0.04
             ET.SubElement(root, 'rect', {
-                'x': f'{tx:.4f}', 'y': f'{ty-0.035:.4f}',
-                'width': f'{len(label)*0.035:.4f}', 'height': '0.05',
+                'x': f'{tx:.4f}', 'y': f'{ty-0.025:.4f}',
+                'width': f'{len(label)*0.028:.4f}', 'height': '0.035',
                 'fill': 'white', 'fill-opacity': '0.85',
-                'rx': '0.008', 'ry': '0.008',
+                'rx': '0.006', 'ry': '0.006',
             })
             ET.SubElement(root, 'text', {
                 'x': f'{tx:.4f}', 'y': f'{ty:.4f}',
-                'fill': pt.color, 'font-size': '0.05',
+                'fill': pt.color, 'font-size': '0.035',
                 'font-family': 'monospace', 'font-weight': 'bold',
             }).text = label
 

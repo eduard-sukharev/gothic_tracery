@@ -7,10 +7,22 @@ which is either another ComposedWindow or a leaf WindowPane.
 
 from __future__ import annotations
 from dataclasses import dataclass, field
-from typing import List, Optional, Union
+from typing import List, Optional, Union, Tuple
 
 from .geometry import Point, Arc
 from .debug import DebugInfo
+
+
+@dataclass
+class CuspGeometry:
+    """Raw trefoil geometry for a 3-cusp pane — used by the thick renderer."""
+    Cl: Point    # left cusp circle center
+    Ct: Point    # top cusp circle center
+    Cr: Point    # right cusp circle center
+    cusp_r: float
+    mR: Point    # left arch circle center  (= left_arc.center)
+    mL: Point    # right arch circle center (= right_arc.center)
+    r_arch: float
 
 
 @dataclass
@@ -34,6 +46,7 @@ class WindowPane:
     arch: List[Arc]          # pointed arch from base-left to base-right through tip
     cutouts: List[List[Arc]]  # each element is a closed cusp/foil shape
     sill_y: float
+    cusp_geometry: Optional[CuspGeometry] = None  # set when n_cusps == 3
 
 
 @dataclass

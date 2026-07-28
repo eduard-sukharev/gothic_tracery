@@ -3,6 +3,7 @@ Debug visualization support for Gothic window tracery.
 Construction geometry recording and types — no circular dependencies.
 """
 
+import enum
 from dataclasses import dataclass, field
 from typing import List, Optional
 
@@ -51,11 +52,68 @@ class DebugInfo:
     arcs: List[DebugArc] = field(default_factory=list)
 
 
-DEBUG_COLORS = [
-    '#D32F2F', '#1976D2', '#388E3C', '#F57C00', '#7B1FA2',
-    '#00796B', '#C2185B', '#303F9F', '#689F38', '#E64A19',
-    '#5D4037', '#1565C0', '#2E7D32', '#E65100', '#6A1B9A',
+class DebugRole(enum.Enum):
+    """Semantic roles for debug geometry groups — each gets a fixed color."""
+
+    CENTER_LINE    = 'center_line'
+    OUTER_OFFSET   = 'outer_offset'
+    INNER_OFFSET   = 'inner_offset'
+    ARCH           = 'arch'
+    CUSP           = 'cusp'
+    ROSETTE        = 'rosette'
+    ROSETTE_LAYOUT = 'rosette_layout'
+    LOWERED_PANE   = 'lowered_pane'
+    LEAF_PANE      = 'leaf_pane'
+
+
+ROLE_COLORS = {
+    DebugRole.CENTER_LINE:    '#D32F2F',   # red
+    DebugRole.OUTER_OFFSET:   '#388E3C',   # green
+    DebugRole.INNER_OFFSET:   '#1976D2',   # blue
+    DebugRole.ARCH:           '#F57C00',   # orange
+    DebugRole.CUSP:           '#7B1FA2',   # purple
+    DebugRole.ROSETTE:        '#00796B',   # teal
+    DebugRole.ROSETTE_LAYOUT: '#C2185B',   # pink
+    DebugRole.LOWERED_PANE:   '#303F9F',   # indigo
+    DebugRole.LEAF_PANE:      '#689F38',   # olive
+}
+
+# Exact group name → semantic role
+_GROUP_ROLE_MAP = {
+    'center_line':    DebugRole.CENTER_LINE,
+    'outer_offset':   DebugRole.OUTER_OFFSET,
+    'inner_offset':   DebugRole.INNER_OFFSET,
+    'arch':           DebugRole.ARCH,
+    'outer_arch':     DebugRole.ARCH,
+    'cusps':          DebugRole.CUSP,
+    'rosette':        DebugRole.ROSETTE,
+    'rosette_layout': DebugRole.ROSETTE_LAYOUT,
+    'pane_arch_lower': DebugRole.LOWERED_PANE,
+    'convex_triangle': DebugRole.ROSETTE,
+}
+
+# Prefix-based rules for dynamic group names (more specific first)
+_GROUP_ROLE_PREFIXES = [
+    ('outer_arch_l',     DebugRole.ARCH),
+    ('lowered_arch_l',   DebugRole.LOWERED_PANE),
+    ('cusps_',           DebugRole.CUSP),
+    ('leaf_',            DebugRole.LEAF_PANE),
+    ('rosette_',         DebugRole.ROSETTE),
+    ('convex_triangle_', DebugRole.ROSETTE),
 ]
+
+_DEFAULT_ROLE = DebugRole.ARCH
+
+
+def _resolve_role(group: str) -> DebugRole:
+    """Map a group name string to its semantic DebugRole."""
+    role = _GROUP_ROLE_MAP.get(group)
+    if role is not None:
+        return role
+    for prefix, role in _GROUP_ROLE_PREFIXES:
+        if group.startswith(prefix):
+            return role
+    return _DEFAULT_ROLE
 
 
 class DebugRecorder:
@@ -68,8 +126,7 @@ class DebugRecorder:
         self.circles = []
         self.lines = []
         self.arcs = []
-        self._color_map = {}
-        self._color_idx = 0
+        self._color_cache = {}
 
     def point(self, name: str, pt, group: str = 'default'):
         if not self.active:
@@ -101,7 +158,6 @@ class DebugRecorder:
         return DebugInfo(points=self.points, circles=self.circles, lines=self.lines, arcs=self.arcs)
 
     def _get_color(self, group: str) -> str:
-        if group not in self._color_map:
-            self._color_map[group] = DEBUG_COLORS[self._color_idx % len(DEBUG_COLORS)]
-            self._color_idx += 1
-        return self._color_map[group]
+        if group not in self._color_cache:
+            self._color_cache[group] = ROLE_COLORS[_resolve_role(group)]
+        return self._color_cache[group]

@@ -110,15 +110,16 @@ def _build_leaf_panes(n: int, x_left: float, x_right: float,
             grp = f'leaf_{i}'
             debug_recorder.circle(tip_tri, span, grp)
             debug_recorder.line(Point(xx_left, 0), Point(xx_right, 0), grp)
-            debug_recorder.arc(Point(xx_left, 0), Point(xx_right, 0), tip_tri, grp)
             debug_recorder.point('tip_tri', tip_tri, grp)
+        _cutouts, _cgeom = generate_pane_cusps(sw_arch, xx_left, xx_right, n_cusps,
+                                                debug=debug_recorder,
+                                                debug_group=f'cusps_{i}')
         panes.append(WindowPane(
             x_left=xx_left, x_right=xx_right,
             arch=sw_arch,
-            cutouts=generate_pane_cusps(sw_arch, xx_left, xx_right, n_cusps,
-                                         debug=debug_recorder,
-                                         debug_group=f'cusps_{i}'),
+            cutouts=_cutouts,
             sill_y=height,
+            cusp_geometry=_cgeom,
         ))
     return panes
 
@@ -202,15 +203,16 @@ def _lower_central_pane(children: List, ri: RosetteInstance,
             Arc(pL, pR, new_tip, long_way=False),
             Arc(new_tip, pL, pR, long_way=False),
         ]
-        new_cutouts = generate_pane_cusps(new_arch, cp.x_left, cp.x_right,
-                                           n_cusps,
-                                           debug=debug_recorder,
-                                           debug_group=f'cusps_{mid}')
+        new_cutouts, new_cgeom = generate_pane_cusps(new_arch, cp.x_left, cp.x_right,
+                                                      n_cusps,
+                                                      debug=debug_recorder,
+                                                      debug_group=f'cusps_{mid}')
         children[mid] = WindowPane(
             x_left=cp.x_left, x_right=cp.x_right,
             arch=new_arch,
             cutouts=new_cutouts,
             sill_y=cp.sill_y,
+            cusp_geometry=new_cgeom,
         )
     else:
         pL = Point(cp.x_left, dy)
@@ -501,15 +503,16 @@ def build_window(width=4.0, height=6.0, excess=1.0,
         if debug_recorder.active:
             debug_recorder.circle(tip_tri, span, 'pane_arch_lower')
             debug_recorder.line(pL, pR, 'pane_arch_lower')
-            debug_recorder.arc(pL, pR, tip_tri, 'pane_arch_lower')
             debug_recorder.point('tip_tri', tip_tri, 'pane_arch_lower')
+        _cutouts0, _cgeom0 = generate_pane_cusps(pane_arch, -hw, hw, n_cusps,
+                                                  debug=debug_recorder,
+                                                  debug_group='cusps')
         pane = WindowPane(
             x_left=-hw, x_right=hw,
             arch=pane_arch,
-            cutouts=generate_pane_cusps(pane_arch, -hw, hw, n_cusps,
-                                         debug=debug_recorder,
-                                         debug_group='cusps'),
+            cutouts=_cutouts0,
             sill_y=height,
+            cusp_geometry=_cgeom0,
         )
         root = ComposedWindow(
             x_left=-hw, x_right=hw,
