@@ -600,6 +600,19 @@ class SVGRenderer:
                             if abs(p1.x) > 1e-12 or abs(p1.y) > 1e-12:
                                 thick_debug.point(f'C0_{cn}{sfx}_a', p1, grp)
                                 thick_debug.point(f'C0_{cn}{sfx}_b', p2, grp)
+                    # Cusp-circle × cusp-circle intersections at outer/inner offset levels
+                    for r_level, sfx, grp in [
+                            (r_outer, '_o', 'outer_offset'),
+                            (r_inner, '_i', 'inner_offset')]:
+                        pairs = [('Cl_Ct', cg.Cl, cg.Ct), ('Ct_Cr', cg.Ct, cg.Cr),
+                                 ('Cl_Cr', cg.Cl, cg.Cr)]
+                        for name, c1, c2 in pairs:
+                            p1, p2 = circle_intersection(c1, r_level, c2, r_level)
+                            if abs(p1.x) > 1e-12 or abs(p1.y) > 1e-12:
+                                outer_p = p1 if p1.dist(centroid) > p2.dist(centroid) else p2
+                                inner_p = p2 if outer_p is p1 else p1
+                                thick_debug.point(f'ff_{name}{sfx}_out', outer_p, grp)
+                                thick_debug.point(f'ff_{name}{sfx}_in', inner_p, grp)
             if thick_debug and thick_debug.active:
                 # Side arch arcs: center lines + inner/outer offset lines
                 left_arch = node.arch[0]

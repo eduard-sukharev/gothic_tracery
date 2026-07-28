@@ -95,6 +95,9 @@ def create_parser():
     parser.add_argument('--foil-radius-ratio', type=float, default=0.5,
                         help='Foil size: 0.0 = tangent foils, 1.0 = widest '
                              '(default: 0.5)')
+    parser.add_argument('--cusp-radius-ratio', type=float, default=0.5,
+                        help='Cusp size: 0.0 = tangent cusps, 1.0 = widest '
+                             '(default: 0.5)')
     parser.add_argument('--debug', action='store_true',
                         help='Render construction geometry (circles, lines, labeled points)')
     return parser
@@ -139,6 +142,7 @@ def main(argv=None):
                 randomize_missing=True,
                 rng=random,
                 foil_radius_ratio=args.foil_radius_ratio,
+                cusp_radius_ratio=args.cusp_radius_ratio,
             )
         except ValueError as e:
             print(f"Error: {e}", file=sys.stderr)

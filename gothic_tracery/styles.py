@@ -93,7 +93,8 @@ def _random_rosette_cfg(rng, foil_radius_ratio=0.5, orientation='standing'):
 
 def _build_leaf_panes(n: int, x_left: float, x_right: float,
                       height: float, n_cusps: int,
-                      debug_recorder) -> List[WindowPane]:
+                      debug_recorder,
+                      cusp_radius_ratio: float = 0.5) -> List[WindowPane]:
     """Create n equilateral-arch leaf panes spanning [x_left, x_right]."""
     sw_width = (x_right - x_left) / n
     panes = []
@@ -112,8 +113,9 @@ def _build_leaf_panes(n: int, x_left: float, x_right: float,
             debug_recorder.line(Point(xx_left, 0), Point(xx_right, 0), grp)
             debug_recorder.point('tip_tri', tip_tri, grp)
         _cutouts, _cgeom = generate_pane_cusps(sw_arch, xx_left, xx_right, n_cusps,
-                                                debug=debug_recorder,
-                                                debug_group=f'cusps_{i}')
+                                                 cusp_radius_ratio=cusp_radius_ratio,
+                                                 debug=debug_recorder,
+                                                 debug_group=f'cusps_{i}')
         panes.append(WindowPane(
             x_left=xx_left, x_right=xx_right,
             arch=sw_arch,
@@ -167,7 +169,8 @@ def _translate_node(node, dy):
 
 def _lower_central_pane(children: List, ri: RosetteInstance,
                         n_cusps: int, debug_recorder,
-                        arch_shape: ArchShape, excess: float):
+                        arch_shape: ArchShape, excess: float,
+                        cusp_radius_ratio: float = 0.5):
     """Lower the middle child's arch to meet the rosette bottom.
 
     Works for both WindowPane and ComposedWindow children.
@@ -204,9 +207,10 @@ def _lower_central_pane(children: List, ri: RosetteInstance,
             Arc(new_tip, pL, pR, long_way=False),
         ]
         new_cutouts, new_cgeom = generate_pane_cusps(new_arch, cp.x_left, cp.x_right,
-                                                      n_cusps,
-                                                      debug=debug_recorder,
-                                                      debug_group=f'cusps_{mid}')
+                                                       n_cusps,
+                                                       cusp_radius_ratio=cusp_radius_ratio,
+                                                       debug=debug_recorder,
+                                                       debug_group=f'cusps_{mid}')
         children[mid] = WindowPane(
             x_left=cp.x_left, x_right=cp.x_right,
             arch=new_arch,
@@ -253,6 +257,7 @@ def _build_composed_window(
     debug_recorder,
     level: int = 0,
     rng=None,
+    cusp_radius_ratio: float = 0.5,
 ) -> ComposedWindow:
     """Recursively build a ComposedWindow (or subtree) containing n leaf panes.
 
@@ -267,7 +272,8 @@ def _build_composed_window(
 
     if n <= 3:
         children: List = _build_leaf_panes(n, x_left, x_right,
-                                            height, n_cusps, debug_recorder)
+                                             height, n_cusps, debug_recorder,
+                                             cusp_radius_ratio=cusp_radius_ratio)
     else:
         k = _choose_group_factor(n, group_factor)
         group_size = n // k
@@ -290,6 +296,7 @@ def _build_composed_window(
                 child_ros_cfg, sub_rosette_cfg,
                 group_factor, debug_recorder, level + 1,
                 rng=rng,
+                cusp_radius_ratio=cusp_radius_ratio,
             )
             children.append(child)
 
@@ -304,7 +311,8 @@ def _build_composed_window(
     if len(children) >= 3 and len(children) % 2 == 1 and rosette_instances:
         _lower_central_pane(children, rosette_instances[0],
                             n_cusps, debug_recorder,
-                            arch_shape, excess)
+                            arch_shape, excess,
+                            cusp_radius_ratio=cusp_radius_ratio)
 
     return ComposedWindow(
         x_left=x_left, x_right=x_right,
@@ -327,6 +335,7 @@ def resolve_window_params(
     group_factor=None,
     randomize_missing=False, rng=None,
     foil_radius_ratio=0.5,
+    cusp_radius_ratio=0.5,
 ):
     """Normalize and/or randomize window parameters.
 
@@ -377,14 +386,16 @@ def resolve_window_params(
                              width, height, excess,
                              foil_type, pointedness, orientation, n_cusps,
                              sub_rosette_type, sub_n_foils, group_factor,
-                             foil_radius_ratio=foil_radius_ratio)
+                             foil_radius_ratio=foil_radius_ratio,
+                             cusp_radius_ratio=cusp_radius_ratio)
 
     if no_rosette:
         return _build_result('circle', 0, n_subwindows, user_subwindows,
                              width, height, excess,
                              foil_type, pointedness, orientation, n_cusps,
                              sub_rosette_type, sub_n_foils, group_factor,
-                             foil_radius_ratio=foil_radius_ratio)
+                             foil_radius_ratio=foil_radius_ratio,
+                             cusp_radius_ratio=cusp_radius_ratio)
 
     # ── rosette_type ─────────────────────────────────────────────────
     if rosette_type is None:
@@ -412,7 +423,8 @@ def resolve_window_params(
                              width, height, excess,
                              'round', pointedness, 'standing', n_cusps,
                              sub_rosette_type, sub_n_foils, group_factor,
-                             foil_radius_ratio=foil_radius_ratio)
+                             foil_radius_ratio=foil_radius_ratio,
+                             cusp_radius_ratio=cusp_radius_ratio)
 
     # ── Circle rosette: n_foils ──────────────────────────────────────
     if n_foils is None:
@@ -429,7 +441,8 @@ def resolve_window_params(
                          width, height, excess,
                          foil_type, pointedness, orientation, n_cusps,
                          sub_rosette_type, sub_n_foils, group_factor,
-                         foil_radius_ratio=foil_radius_ratio)
+                         foil_radius_ratio=foil_radius_ratio,
+                         cusp_radius_ratio=cusp_radius_ratio)
 
 
 def _build_result(rosette_type, n_foils, n_subwindows, user_subwindows,
@@ -437,7 +450,8 @@ def _build_result(rosette_type, n_foils, n_subwindows, user_subwindows,
                   foil_type, pointedness, orientation, n_cusps,
                   sub_rosette_type=None, sub_n_foils=None,
                   group_factor=None,
-                  foil_radius_ratio=0.5):
+                  foil_radius_ratio=0.5,
+                  cusp_radius_ratio=0.5):
     return {
         'rosette_type': rosette_type,
         'n_foils': n_foils,
@@ -454,6 +468,7 @@ def _build_result(rosette_type, n_foils, n_subwindows, user_subwindows,
         'sub_n_foils': sub_n_foils,
         'group_factor': group_factor,
         'foil_radius_ratio': foil_radius_ratio,
+        'cusp_radius_ratio': cusp_radius_ratio,
     }
 
 
@@ -469,7 +484,8 @@ def build_window(width=4.0, height=6.0, excess=1.0,
                  thickness=0.0,
                  debug=False,
                  rng=None,
-                 foil_radius_ratio=0.5):
+                  foil_radius_ratio=0.5,
+                  cusp_radius_ratio=0.5):
     """
     Build a Gothic window as a recursive composition tree.
 
@@ -505,8 +521,9 @@ def build_window(width=4.0, height=6.0, excess=1.0,
             debug_recorder.line(pL, pR, 'pane_arch_lower')
             debug_recorder.point('tip_tri', tip_tri, 'pane_arch_lower')
         _cutouts0, _cgeom0 = generate_pane_cusps(pane_arch, -hw, hw, n_cusps,
-                                                  debug=debug_recorder,
-                                                  debug_group='cusps')
+                                                   cusp_radius_ratio=cusp_radius_ratio,
+                                                   debug=debug_recorder,
+                                                   debug_group='cusps')
         pane = WindowPane(
             x_left=-hw, x_right=hw,
             arch=pane_arch,
@@ -579,6 +596,7 @@ def build_window(width=4.0, height=6.0, excess=1.0,
         root_ros_cfg, sub_ros_cfg,
         group_factor, debug_recorder, level=0,
         rng=rng,
+        cusp_radius_ratio=cusp_radius_ratio,
     )
 
     # Convenience fields for backward compatibility

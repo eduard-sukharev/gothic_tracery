@@ -128,6 +128,7 @@ def _arc_point(arc: Arc, t: float) -> Point:
 
 def generate_pane_cusps(arch_arcs: List[Arc], left_x: float, right_x: float,
                         n_cusps: int = 3,
+                        cusp_radius_ratio: float = 0.5,
                         debug: Optional[DebugRecorder] = None,
                         debug_group: str = 'cusps'):
     """
@@ -189,7 +190,16 @@ def generate_pane_cusps(arch_arcs: List[Arc], left_x: float, right_x: float,
     pR = right_arc.end
     pt = left_arc.end  # arch tip
 
-    Ct, Cl, Cr, cusp_r = _solve_trefoil_circles(pt, pL, pR, span)
+    # Find tangent (minimum) trefoil radius, then compute target via ratio
+    _, _, _, r_tangent = _solve_trefoil_circles(pt, pL, pR, span)
+    if r_tangent <= 0:
+        return [], None
+    _EPS = 1e-12
+    min_ratio = r_tangent / span + _EPS
+    max_ratio = 0.3
+    effective_ratio = normalize_foil_ratio(cusp_radius_ratio, min_ratio, max_ratio)
+    r_target = effective_ratio * span
+    Ct, Cl, Cr, cusp_r = _solve_trefoil_circles(pt, pL, pR, span, r=r_target)
     if Cl is None:
         return [], None
 
@@ -244,7 +254,8 @@ def generate_pane_cusps(arch_arcs: List[Arc], left_x: float, right_x: float,
 
 def _cusp_open_path(Cl: 'Point', Ct: 'Point', Cr: 'Point',
                     r_cusp: float,
-                    left_ep: 'Point', right_ep: 'Point') -> List[Arc]:
+                    left_ep: 'Point', right_ep: 'Point',
+                    hint_cusp_r: Optional[float] = None) -> List[Arc]:
     """
     Build the 3- or 6-arc open path for one offset level of the pane cusps.
 
@@ -264,15 +275,35 @@ def _cusp_open_path(Cl: 'Point', Ct: 'Point', Cr: 'Point',
     )
 
     # ── Foil-foil outer intersections (farther from centroid) ────────────
-    def _outer_isect(ca, cb):
-        p1, p2 = circle_intersection(ca, r_cusp, cb, r_cusp)
+    def _outer_isect(ca, cb, r=None):
+        r = r_cusp if r is None else r
+        p1, p2 = circle_intersection(ca, r, cb, r)
         if abs(p1.x) < 1e-12 and abs(p1.y) < 1e-12:
             return None, None
         return (p1, p2) if p1.dist(centroid) > p2.dist(centroid) else (p2, p1)
 
+    def _project(hint_p, center):
+        """Project a hint intersection point from hint radius to r_cusp."""
+        d = center.dist(hint_p)
+        if d < 1e-12:
+            return hint_p
+        return Point(center.x + r_cusp * (hint_p.x - center.x) / d,
+                     center.y + r_cusp * (hint_p.y - center.y) / d)
+
     P_ClCt_out, _ = _outer_isect(Cl, Ct)
     P_CtCr_out, _ = _outer_isect(Ct, Cr)
     P_ClCr_out, _ = _outer_isect(Cl, Cr)
+
+    # When current-level circles don't intersect, fall back to hint radius.
+    # Project the hint-level foil-foil intersections onto the current circles.
+    if P_ClCt_out is None and hint_cusp_r is not None and hint_cusp_r > r_cusp:
+        h_ClCt, _ = _outer_isect(Cl, Ct, hint_cusp_r)
+        h_CtCr, _ = _outer_isect(Ct, Cr, hint_cusp_r)
+        h_ClCr, _ = _outer_isect(Cl, Cr, hint_cusp_r)
+        if h_ClCt is not None and h_CtCr is not None:
+            P_ClCt_out = _project(h_ClCt, Cl)
+            P_CtCr_out = _project(h_CtCr, Ct)
+            P_ClCr_out = _project(h_ClCr, Cl) if h_ClCr is not None else None
 
     # Try 3-arc mode when foil-foil outer intersections exist and are
     # far enough from centroid that the arc bulges outward.
@@ -301,9 +332,9 @@ def _cusp_open_path(Cl: 'Point', Ct: 'Point', Cr: 'Point',
             Cr_out = Point(Cr.x + (Cr.x - centroid.x), Cr.y + (Cr.y - centroid.y))
 
             return [
-                _arc_through_vertex(Cl, left_ep,    P_ClCt_out, Cl_out),
+                Arc(left_ep, Cl, P_ClCt_out, long_way=False),
                 _arc_through_vertex(Ct, P_ClCt_out, P_CtCr_out, Ct_out),
-                _arc_through_vertex(Cr, P_CtCr_out, right_ep,   Cr_out),
+                Arc(P_CtCr_out, Cr, right_ep, long_way=False),
             ]
 
     # ── 6-arc open path via central circle ──────────────────────────
