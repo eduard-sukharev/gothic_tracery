@@ -504,6 +504,8 @@ class SVGRenderer:
                 win.excess, half, -half
             )
 
+            parts = [frame_d]
+
             # Build offset cusp paths using the 3/6-arc central-circle construction
             cg = node.cusp_geometry  # CuspGeometry or None
             if cg is not None:
@@ -548,23 +550,19 @@ class SVGRenderer:
                 )
 
                 if outer_arcs and inner_arcs:
-                    # Single continuous path: outer arcs → L to inner → reversed inner → L to outer
-                    parts = [f"M {outer_arcs[0].start.x:.4f} {outer_arcs[0].start.y:.4f}"]
+                    # Cusp ring as a separate path (no evenodd interaction)
+                    cusp_parts = [f"M {outer_arcs[0].start.x:.4f} {outer_arcs[0].start.y:.4f}"]
                     for a in outer_arcs:
-                        parts.append(arc_svg(a, a.long_way))
-                    # Vertical closing: outer right → inner right
-                    parts.append(f"L {inner_arcs[-1].end.x:.4f} {inner_arcs[-1].end.y:.4f}")
-                    # Reversed inner arcs (right to left)
+                        cusp_parts.append(arc_svg(a, a.long_way))
+                    cusp_parts.append(f"L {inner_arcs[-1].end.x:.4f} {inner_arcs[-1].end.y:.4f}")
                     for a in reversed(inner_arcs):
                         rev = Arc(a.end, a.center, a.start, a.long_way,
                                   1 - a.sweep if a.sweep is not None else None)
-                        parts.append(arc_svg(rev, rev.long_way))
-                    # Vertical closing: inner left → outer left
-                    parts.append(f"L {outer_arcs[0].start.x:.4f} {outer_arcs[0].start.y:.4f}")
-                    parts.append("Z")
-                    parts = [frame_d, " ".join(parts)]
-                else:
-                    parts = [frame_d]
+                        cusp_parts.append(arc_svg(rev, rev.long_way))
+                    cusp_parts.append(f"L {outer_arcs[0].start.x:.4f} {outer_arcs[0].start.y:.4f}")
+                    cusp_parts.append("Z")
+                    p(root, " ".join(cusp_parts), stroke='none', fill='#333',
+                      cls=f'pane-cusp-ring-l{level}')
 
                 if thick_debug and thick_debug.active:
                     cnames = ['Cl', 'Ct', 'Cr']
@@ -603,9 +601,6 @@ class SVGRenderer:
                             if abs(p1.x) > 1e-12 or abs(p1.y) > 1e-12:
                                 thick_debug.point(f'C0_{cn}{sfx}_a', p1, grp)
                                 thick_debug.point(f'C0_{cn}{sfx}_b', p2, grp)
-            else:
-                parts = [frame_d]
-
             if thick_debug and thick_debug.active:
                 # Side arch arcs: center lines + inner/outer offset lines
                 left_arch = node.arch[0]
