@@ -343,14 +343,13 @@ class SVGRenderer:
         root, hw, sill_y = self._make_root(win)
         p = self._path
 
-        # Expand viewBox on the right for debug legend
+        # Debug viewBox uses standard margin
         if win.debug_info is not None:
-            extra_right = 1.8
             margin = 0.5
             tip_y = _arch_tip(win.outer_arch).y
             min_x = -hw - margin
             min_y = tip_y - margin
-            vb_w = (hw + margin + extra_right) - min_x
+            vb_w = (hw + margin) * 2
             vb_h = (win.height + margin) - min_y
             root.set('viewBox', f'{min_x} {min_y} {vb_w} {vb_h}')
 
@@ -644,10 +643,6 @@ class SVGRenderer:
         CENTER_COLOR = ROLE_COLORS[DebugRole.CENTER_LINE]
         INNER_COLOR = ROLE_COLORS[DebugRole.INNER_OFFSET]
 
-        outer_mid = None
-        center_mid = None
-        inner_mid = None
-
         for composed_win, inst in _walk_rosettes(win.root):
             if inst.radius <= 0.01:
                 continue
@@ -694,70 +689,20 @@ class SVGRenderer:
             if center_d:
                 p(root, center_d, stroke=CENTER_COLOR, sw=0.012, fill='none',
                   dash='0.06,0.04', cls='debug-cutout-center')
-                if center_mid is None and inst.cutout_path:
-                    a = inst.cutout_path[0]
-                    center_mid = Point((a.start.x + a.end.x) / 2,
-                                       (a.start.y + a.end.y) / 2)
 
             # Outer offset (red)
             outer_d = path_svg(outer_cp, close=True)
             if outer_d:
                 p(root, outer_d, stroke=OUTER_COLOR, sw=0.012, fill='none',
                   dash='0.06,0.04', cls='debug-cutout-outer')
-                if outer_mid is None and outer_cp:
-                    a = outer_cp[0]
-                    outer_mid = Point((a.start.x + a.end.x) / 2,
-                                      (a.start.y + a.end.y) / 2)
 
             # Inner offset (blue)
             inner_d = path_svg(inner_cp, close=True)
             if inner_d:
                 p(root, inner_d, stroke=INNER_COLOR, sw=0.012, fill='none',
                   dash='0.06,0.04', cls='debug-cutout-inner')
-                if inner_mid is None and inner_cp:
-                    a = inner_cp[0]
-                    inner_mid = Point((a.start.x + a.end.x) / 2,
-                                      (a.start.y + a.end.y) / 2)
 
-        # ── Legend ──
-        legend_x = hw + 0.3
-        legend_y_start = -0.3
-
-        items = [
-            ('Outer Offset', outer_mid, OUTER_COLOR),
-            ('Center Cutout', center_mid, CENTER_COLOR),
-            ('Inner Offset', inner_mid, INNER_COLOR),
-        ]
-
-        swatch_w = 0.25
-        spacing = 0.22
-        font_size = 0.10
-
-        for i, (label, pt, color) in enumerate(items):
-            if pt is None:
-                continue
-            y = legend_y_start + i * spacing
-
-            l(root, legend_x, y, legend_x + swatch_w, y,
-              stroke=color, sw=0.018, cls='debug-legend-swatch')
-
-            tx = legend_x + swatch_w + 0.05
-            label_w = len(label) * 0.065
-            ET.SubElement(root, 'rect', {
-                'x': f'{tx:.4f}', 'y': f'{y - 0.05:.4f}',
-                'width': f'{label_w + 0.04:.4f}', 'height': '0.10',
-                'fill': 'white', 'fill-opacity': '0.90',
-                'rx': '0.012', 'ry': '0.012',
-            })
-            ET.SubElement(root, 'text', {
-                'x': f'{tx + 0.02:.4f}', 'y': f'{y + font_size * 0.35:.4f}',
-                'fill': color, 'font-size': f'{font_size:.4f}',
-                'font-family': 'monospace', 'font-weight': 'bold',
-            }).text = label
-
-            l(root, legend_x + swatch_w * 0.3, y,
-              pt.x, pt.y, stroke='#999', sw=0.004, dash='0.03,0.05',
-              cls='debug-connect-line')
+        # ── Legend (removed — was cluttering the debug view) ──
 
     def _render_debug(self, root, win):
         di = win.debug_info
