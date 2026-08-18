@@ -2,7 +2,7 @@
 
 Procedural generation of Gothic window tracery — parametric, recursive, and rendered to SVG. Inspired by the paper *Generative parametric design of Gothic window tracery*.
 
-![Example](gothic_window_n8_circle_f4.svg)
+![Example windows](docs/preview.png)
 
 ## Overview
 
